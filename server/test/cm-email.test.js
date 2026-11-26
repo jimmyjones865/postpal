@@ -221,6 +221,15 @@ test('item block caps at 5 lines', () => {
   assert.equal(itemBlock([]), '');
 });
 
+test('item block sorts by line value desc', () => {
+  const block = itemBlock([
+    { qty: 1, name: 'A', price: '2,00' },
+    { qty: 3, name: 'B', price: '1,00' },
+    { qty: 1, name: 'C', price: '1.234,56' }
+  ]);
+  assert.match(block, /^\n```\n1× C 1\.234,56\n3× B 1,00\n1× A 2,00\n```$/);
+});
+
 test('matchNotice: SOLD / Verkauf / cancelled subjects, ship mails not', () => {
   assert.deepEqual(matchNotice('Shipment 1315608725 for NecronImmortal: SOLD'), { kind: 'sold', orderId: '1315608725', buyer: 'NecronImmortal', reason: null });
   assert.deepEqual(matchNotice('Bestellung 1315375072 für itnowski: Verkauf'), { kind: 'sold', orderId: '1315375072', buyer: 'itnowski', reason: null });

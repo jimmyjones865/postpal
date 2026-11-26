@@ -118,10 +118,12 @@ export function parseBody(text) {
 
 const MAX_ITEM_LINES = 5;
 
-/** Item lines as a Discord code block (first 5, then "+N more"), '' if none parsed. */
+const lineValue = i => i.qty * Number(i.price.replaceAll('.', '').replace(',', '.'));
+
+/** Item lines as a Discord code block, highest line value (qty × unit price) first; top 5, then "+N more". '' if none parsed. */
 export function itemBlock(items) {
   if (!items?.length) return '';
-  const lines = items.slice(0, MAX_ITEM_LINES).map(i => `${i.qty}× ${(i.set ? `${i.name} (${i.set})` : i.name).replaceAll('`', "'")} ${i.price}`);
+  const lines = items.toSorted((a, b) => lineValue(b) - lineValue(a)).slice(0, MAX_ITEM_LINES).map(i => `${i.qty}× ${(i.set ? `${i.name} (${i.set})` : i.name).replaceAll('`', "'")} ${i.price}`);
   if (items.length > MAX_ITEM_LINES) lines.push(`… +${items.length - MAX_ITEM_LINES} more`);
   return `\n\`\`\`\n${lines.join('\n')}\n\`\`\``;
 }
