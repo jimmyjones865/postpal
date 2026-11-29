@@ -7,14 +7,15 @@ import { saleFromMail, pushMailSale, pushPostage } from '../lib/sales.js';
 
 const fixture = name => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 
-test('saleFromMail: numbers from mail strings, country only, no address', () => {
+test('saleFromMail: numbers from mail strings, country + address lines verbatim', () => {
   const sale = saleFromMail('1234567', 'buyer1', parseBody(fixture('cm-de.txt')), new Date('2026-11-18T09:00:00Z'));
   assert.equal(sale.country, 'POL');
   assert.equal(sale.mailDate, '2026-11-18T09:00:00.000Z');
   assert.deepEqual([sale.totalEur, sale.commissionEur, sale.netEur, sale.shippingEur], [8.43, 0.36, 8.07, 1.55]);
   assert.equal(sale.items[0].priceEur, 1.72);
   assert.equal(sale.items[0].qty, 4);
-  assert.ok(!('addressLines' in sale));
+  assert.deepEqual(sale.addressLines, parseBody(fixture('cm-de.txt')).addressLines);
+  assert.ok(sale.addressLines.length > 1);
 });
 
 test('saleFromMail: thousands separator, empty parse', () => {

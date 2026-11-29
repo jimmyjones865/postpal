@@ -1,16 +1,18 @@
 // Pushes every Cardmarket "please ship" mail + stored postage to turbosales. Mailbox read-only; idempotent (turbosales upserts).
-// docker exec postpal node scripts/backfill-sales.js [--dry-run]
+// docker exec postpal node scripts/backfill-sales.js [--dry-run] [--address-only]
 // --dry-run: parse + stats only, nothing sent.
+// --address-only: only each order's address lines, no sale re-send (items, and lairwatch's line refs, stay) and no postage.
 
 import fs from 'fs/promises';
 import path from 'path';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { matchSubject, parseBody, senderProblem, topHeader } from '../lib/cm-email.js';
-import { saleFromMail, pushSale, pushPostage } from '../lib/sales.js';
+import { saleFromMail, pushSale, pushPostage, pushAddress } from '../lib/sales.js';
 import { envNum } from '../lib/config.js';
 
 const dryRun = process.argv.includes('--dry-run');
+const addressOnly = process.argv.includes('--address-only');
 const env = process.env;
 if (!env.MAIL_SERVER || !env.MAIL_USERNAME || !env.MAIL_PASSWORD) throw new Error('MAIL_SERVER/MAIL_USERNAME/MAIL_PASSWORD not set');
 if (!dryRun && !env.SALES_URL) throw new Error('SALES_URL not set');
@@ -79,7 +81,14 @@ for (const folder of folders) {
           if (!it.set) stats.setLost++;
           else if (!it.raw.includes(`(${it.set})`)) stats.setCut++;
         }
+        if (!sale.addressLines) stats.noAddress = (stats.noAddress || 0) + 1;
         if (dryRun) continue;
+        if (addressOnly) {
+          if (!sale.addressLines) continue;
+          if (await pushAddress(orderId, sale.addressLines)) stats.addresses = (stats.addresses || 0) + 1;
+          else stats.addressFailed = (stats.addressFailed || 0) + 1;
+          continue;
+        }
         if (await pushSale(sale)) stats.sales++;
         else stats.salesFailed++;
       }
@@ -102,7 +111,7 @@ const labelsPath = path.join(env.PDF_STORAGE_PATH || './labels', 'labels.json');
 const productsPath = path.join(env.STATIC_PATH || new URL('../public', import.meta.url).pathname, 'products.json');
 const labels = JSON.parse(await fs.readFile(labelsPath, 'utf8').catch(() => '{"labels":[]}')).labels;
 const products = JSON.parse(await fs.readFile(productsPath, 'utf8'));
-for (const l of labels) {
+for (const l of addressOnly ? [] : labels) {
   // Letter labels carry cmOrderId top-level, Paket labels in meta
   const linked = l.cmOrderId || l.meta?.cmOrderId;
   const id = linked || matchByAddress(l);
@@ -115,5 +124,5 @@ for (const l of labels) {
   else stats.postageFailed++;
 }
 
-console.log(JSON.stringify({ dryRun, ...stats }));
+console.log(JSON.stringify({ dryRun, addressOnly, ...stats }));
 if (stats.salesFailed || stats.postageFailed) process.exitCode = 1;

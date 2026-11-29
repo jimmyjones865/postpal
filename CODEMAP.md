@@ -20,7 +20,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/cm-email.js` — pure CM mail parsing + `decide` (all no-buy rules, Paket vs letter); tested. Items split name/set/rarity/lang; CM cuts lines at ~70 chars → lost parts null, a cut set keeps its prefix.
 - `lib/plz-check.js` — DE PLZ vs city via OpenPLZ API; warn-only line in CM order summary, never blocks.
 - `lib/discord.js` — webhook notices, never throws; `notify(text, { wait })` → message id, `editNotice(id, text)` (no time limit, edits don't ping).
-- `lib/sales.js` — sale + postage push to turbosales (`SALES_URL`, off when unset); fire-and-forget, never throws, no retry. `saleFromMail` = payload (mail amount strings → numbers, country ISO3 only, no name/address).
+- `lib/sales.js` — sale + postage + address push to turbosales (`SALES_URL`, off when unset); fire-and-forget, never throws, no retry. `saleFromMail` = payload (mail amount strings → numbers, country ISO3, `addressLines` = mail address block verbatim).
 - `lib/mail-archive.js` — mark handled mails read + move to archive folder.
 - `lib/topups.js` — top-up limits + ledger `topups.json`, shared by UI and auto top-up.
 - `lib/print-window.js` — Berlin-time print windows for CM intake.
@@ -33,7 +33,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/country-codes.js` — country name/ISO3 → ISO3, `countryFlag(iso3)` emoji; also bundled into the frontend.
 - `lib/logger.js` — level-filtered console logger (`LOG_LEVEL`).
 - `cm-shipping.json` — CM shipping cost → letter product code, or `paket.<ISO3|EU>.<cost>` → Paket product (`.<service>` = insurance); volume-mounted.
-- `scripts/backfill-sales.js` — all CM ship mails (`MAIL_FOLDER`, read-only) + `labels.json` postage → turbosales; latest mail per order, idempotent, `--dry-run` = stats only. Run: `docker exec postpal node scripts/backfill-sales.js`. Letter postage = current `products.json` cost. Label → order: `cmOrderId` (letter top-level, Paket in `meta`), else unique name line + postcode match within 7 days after the mail (UI-bought labels; address never sent).
+- `scripts/backfill-sales.js` — all CM ship mails (`MAIL_FOLDER`, read-only) + `labels.json` postage → turbosales; latest mail per order, idempotent, `--dry-run` = stats only, `--address-only` = only address lines (no sale re-send, no postage). Run: `docker exec postpal node scripts/backfill-sales.js`. Letter postage = current `products.json` cost. Label → order: `cmOrderId` (letter top-level, Paket in `meta`), else unique name line + postcode match within 7 days after the mail (UI-bought labels; address never sent).
 - `test/` — `npm test` (node:test) with anonymized fixtures; fake DHL client for `paket.js`; fake IMAP for `cm-intake.js` (needs canvas → skipped on the Alpine host, runs in the image: `docker run --rm postpal-test npm test`).
 
 ## Frontend (`src/`)

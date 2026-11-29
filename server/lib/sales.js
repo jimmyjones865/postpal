@@ -16,7 +16,7 @@ function countryOf(addressLines) {
   }
 }
 
-/** parseBody result → turbosales sale. No name/address: country only. */
+/** parseBody result → turbosales sale. Address block lines verbatim (turbosales holds personal data). */
 export function saleFromMail(shipmentId, buyer, parsed, mailDate) {
   const date = mailDate ? new Date(mailDate) : null;
   return {
@@ -24,6 +24,7 @@ export function saleFromMail(shipmentId, buyer, parsed, mailDate) {
     buyer: buyer || null,
     mailDate: date && !Number.isNaN(date.getTime()) ? date.toISOString() : null,
     country: countryOf(parsed.addressLines),
+    addressLines: parsed.addressLines || null,
     totalEur: mailEur(parsed.totalEur),
     commissionEur: mailEur(parsed.commissionEur),
     netEur: mailEur(parsed.netEur),
@@ -67,4 +68,9 @@ export function pushMailSale(shipmentId, buyer, parsed, mailDate) {
 export function pushPostage(shipmentId, postageEur, product) {
   if (!shipmentId || typeof postageEur !== 'number') return Promise.resolve(false);
   return post(`/api/sales/${encodeURIComponent(shipmentId)}/postage`, { postageEur, product: product || null });
+}
+
+export function pushAddress(shipmentId, addressLines) {
+  if (!shipmentId || !addressLines?.length) return Promise.resolve(false);
+  return post(`/api/sales/${encodeURIComponent(shipmentId)}/address`, { addressLines });
 }
