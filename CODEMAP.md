@@ -20,7 +20,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/cm-email.js` — pure CM mail parsing + `decide` (all no-buy rules, Paket vs letter); tested. Items split name/set/rarity/lang; CM cuts lines at ~70 chars → lost parts null, a cut set keeps its prefix.
 - `lib/plz-check.js` — DE PLZ vs city via OpenPLZ API; warn-only line in CM order summary, never blocks.
 - `lib/discord.js` — webhook notices, never throws; `notify(text, { wait })` → message id, `editNotice(id, text)` (no time limit, edits don't ping).
-- `lib/sales.js` — sale + postage push to turbostats (`SALES_URL`, off when unset); fire-and-forget, never throws, no retry. `saleFromMail` = payload (mail amount strings → numbers, country ISO3 only, no name/address).
+- `lib/sales.js` — sale + postage push to turbosales (`SALES_URL`, off when unset); fire-and-forget, never throws, no retry. `saleFromMail` = payload (mail amount strings → numbers, country ISO3 only, no name/address).
 - `lib/mail-archive.js` — mark handled mails read + move to archive folder.
 - `lib/topups.js` — top-up limits + ledger `topups.json`, shared by UI and auto top-up.
 - `lib/print-window.js` — Berlin-time print windows for CM intake.
@@ -33,7 +33,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/country-codes.js` — country name/ISO3 → ISO3, `countryFlag(iso3)` emoji; also bundled into the frontend.
 - `lib/logger.js` — level-filtered console logger (`LOG_LEVEL`).
 - `cm-shipping.json` — CM shipping cost → letter product code, or `paket.<ISO3|EU>.<cost>` → Paket product (`.<service>` = insurance); volume-mounted.
-- `scripts/backfill-sales.js` — all CM ship mails (`MAIL_FOLDER`, read-only) + `labels.json` postage → turbostats; latest mail per order, idempotent, `--dry-run` = stats only. Run: `docker exec postpal node scripts/backfill-sales.js`. Letter postage = current `products.json` cost. Label → order: `cmOrderId` (letter top-level, Paket in `meta`), else unique name line + postcode match within 7 days after the mail (UI-bought labels; address never sent).
+- `scripts/backfill-sales.js` — all CM ship mails (`MAIL_FOLDER`, read-only) + `labels.json` postage → turbosales; latest mail per order, idempotent, `--dry-run` = stats only. Run: `docker exec postpal node scripts/backfill-sales.js`. Letter postage = current `products.json` cost. Label → order: `cmOrderId` (letter top-level, Paket in `meta`), else unique name line + postcode match within 7 days after the mail (UI-bought labels; address never sent).
 - `test/` — `npm test` (node:test) with anonymized fixtures; fake DHL client for `paket.js`; fake IMAP for `cm-intake.js` (needs canvas → skipped on the Alpine host, runs in the image: `docker run --rm postpal-test npm test`).
 
 ## Frontend (`src/`)
@@ -102,7 +102,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - CM mail pads price columns with spaces and writes `1.234,56` above 1000 €; fixtures mirror that. Discord `allowed_mentions` off: buyer text is posted verbatim.
 - SOLD mails (`Shipment N for X: SOLD` / `Bestellung N für X: Verkauf`, unpaid) → one `🟡 SOLD` message, id in `cm-orders.json` `sold` (pruned 14 d). First ship mail of that order edits it to `🟢 PAID after …` (silent; label notice still posts new, without the item list). `… has been cancelled[: reason]` / `Bestellung N für X wurde storniert[: …]` → `❌ CANCELLED`. Pass runs before the ship pass, archives handled mails (same poll); only mails after `soldSince` (first start with this feature). Skipped if the ship mail was seen first. SOLD → ship gap seen up to 8.4 days (buyers paying late, not mail delay).
 - Manual order (lost ship mail): SOLD pass keeps `sold[id].mail` (buyer, cost, items, amounts — everything but the address; older entries backfilled on the next poll). `manualOrder(id, address)`: refused if the order is known, cancelled or has no `mail`; `decide` runs first so a rejected address records nothing; then SOLD → PAID edit + `processOrder` like a ship mail (no print window, sale push dated now). Runs via `exclusive`: waits for an in-flight poll, blocks new ones. Recorded under the order ID → a late ship mail is a duplicate.
-- Sales push (`lib/sales.js`): every genuine mail reaching `processMail` (skipped/dry-run/retry too; queued ones once the window opens) → sale, not awaited. Letter postage (`postageEur` = `products.json` cost, kept in the order record for recovery) on `bought`; Paket postage (`item.price`) when the label is stored. Upsert by shipment ID on turbostats' side.
+- Sales push (`lib/sales.js`): every genuine mail reaching `processMail` (skipped/dry-run/retry too; queued ones once the window opens) → sale, not awaited. Letter postage (`postageEur` = `products.json` cost, kept in the order record for recovery) on `bought`; Paket postage (`item.price`) when the label is stored. Upsert by shipment ID on turbosales' side.
 - `cm-shipping.json` Paket keys are per destination (ISO3 beats `EU`) because costs collide across countries (EU Päckchen M = DE PAK10 = 11.49). Paket match wins over a letter code; unlisted cost = no label.
 
 ### DHL Paket

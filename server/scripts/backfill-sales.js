@@ -1,4 +1,4 @@
-// Pushes every Cardmarket "please ship" mail + stored postage to turbostats. Mailbox read-only; idempotent (turbostats upserts).
+// Pushes every Cardmarket "please ship" mail + stored postage to turbosales. Mailbox read-only; idempotent (turbosales upserts).
 // docker exec postpal node scripts/backfill-sales.js [--dry-run]
 // --dry-run: parse + stats only, nothing sent.
 

@@ -1,4 +1,4 @@
-// Sales data → turbostats (SALES_URL). Fire-and-forget: never throws, no retry (backfill script heals gaps).
+// Sales data → turbosales (SALES_URL). Fire-and-forget: never throws, no retry (backfill script heals gaps).
 
 import { logger } from './logger.js';
 import { parseAddress } from './european-address-parser.js';
@@ -16,7 +16,7 @@ function countryOf(addressLines) {
   }
 }
 
-/** parseBody result → turbostats sale. No name/address: country only. */
+/** parseBody result → turbosales sale. No name/address: country only. */
 export function saleFromMail(shipmentId, buyer, parsed, mailDate) {
   const date = mailDate ? new Date(mailDate) : null;
   return {
@@ -32,7 +32,7 @@ export function saleFromMail(shipmentId, buyer, parsed, mailDate) {
   };
 }
 
-/** → true if turbostats accepted it. */
+/** → true if turbosales accepted it. */
 async function post(urlPath, body) {
   const base = process.env.SALES_URL;
   if (!base) return false;
