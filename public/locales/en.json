@@ -152,6 +152,8 @@
   "settings.liveHint": "LIVE: every new ship-order email buys a label and charges Portokasse. Stop buying Cardmarket labels by hand.",
   "settings.maxLabelsPerDay": "Max labels per day",
   "settings.autoTopupEur": "Auto top-up (€)",
+  "settings.paketCouponEur": "Paket 2 kg coupon price (€)",
+  "settings.paketCouponHint": "Postage sent to turbosales for a 2 kg Paket paid by coupon (DHL price 0).",
   "settings.autoTopupDailyMaxEur": "Auto top-up max/day (€)",
   "settings.autoTopupHint": "Top-up when the balance is below the label price. 0 = off, otherwise 10 € (DHL minimum) up to TOPUP_MAX_EUR.",
   "settings.printWindowWeekday": "Print window Mon–Fri",

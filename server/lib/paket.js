@@ -9,7 +9,7 @@ import { getCountryCode, EU_ISO3 } from './country-codes.js';
 import { catalogPrice } from './dhl-private-api.js';
 import { berlinDay } from './config.js';
 import { archiveMails } from './mail-archive.js';
-import { pushPostage } from './sales.js';
+import { pushPostage, paketPostageEur } from './sales.js';
 import { splitStreet, pakExtraLines, pakLocker } from './address-rules.js';
 
 export { splitStreet };
@@ -347,7 +347,11 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
           o.status = 'done';
           await save();
           stored.push({ label, item, id, o });
-          if (o.cmOrderId) pushPostage(o.cmOrderId, item.price, o.productName);
+          if (o.cmOrderId) {
+            const postage = paketPostageEur(item.price, item.productId, settings.get().intake.paketCouponEur);
+            if (postage == null) logger.warn('[Paket] Price 0 on', item.productId, 'for', o.cmOrderId, '— no coupon rule, postage not sent');
+            else pushPostage(o.cmOrderId, postage, o.productName);
+          }
         } catch (err) {
           failed.push({ id, error: err.message });
         }

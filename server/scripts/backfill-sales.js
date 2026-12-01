@@ -8,8 +8,9 @@ import path from 'path';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { matchSubject, parseBody, senderProblem, topHeader } from '../lib/cm-email.js';
-import { saleFromMail, pushSale, pushPostage, pushAddress } from '../lib/sales.js';
+import { saleFromMail, pushSale, pushPostage, pushAddress, paketPostageEur } from '../lib/sales.js';
 import { envNum } from '../lib/config.js';
+import { createSettingsStore } from '../lib/settings.js';
 
 const dryRun = process.argv.includes('--dry-run');
 const addressOnly = process.argv.includes('--address-only');
@@ -111,13 +112,14 @@ const labelsPath = path.join(env.PDF_STORAGE_PATH || './labels', 'labels.json');
 const productsPath = path.join(env.STATIC_PATH || new URL('../public', import.meta.url).pathname, 'products.json');
 const labels = JSON.parse(await fs.readFile(labelsPath, 'utf8').catch(() => '{"labels":[]}')).labels;
 const products = JSON.parse(await fs.readFile(productsPath, 'utf8'));
+const couponEur = createSettingsStore(env.PDF_STORAGE_PATH || './labels').get().intake.paketCouponEur;
 for (const l of addressOnly ? [] : labels) {
   // Letter labels carry cmOrderId top-level, Paket labels in meta
   const linked = l.cmOrderId || l.meta?.cmOrderId;
   const id = linked || matchByAddress(l);
   if (!id) { stats.postageUnmatched++; continue; }
   if (!linked) stats.postageByAddress++;
-  const price = l.provider === 'dhl-paket' ? l.price : products.find(p => p.code === l.productCode)?.cost;
+  const price = l.provider === 'dhl-paket' ? paketPostageEur(l.price, l.productCode, couponEur) : products.find(p => p.code === l.productCode)?.cost;
   if (typeof price !== 'number') continue;
   if (dryRun) { stats.postage++; continue; }
   if (await pushPostage(id, price, l.productName)) stats.postage++;

@@ -152,6 +152,8 @@
   "settings.liveHint": "LIVE: jede neue Versand-Mail kauft ein Label und belastet die Portokasse. Cardmarket-Labels nicht mehr von Hand kaufen.",
   "settings.maxLabelsPerDay": "Max. Labels pro Tag",
   "settings.autoTopupEur": "Auto-Aufladung (€)",
+  "settings.paketCouponEur": "Paket-2-kg-Coupon-Preis (€)",
+  "settings.paketCouponHint": "Porto an turbosales für ein per Coupon bezahltes 2-kg-Paket (DHL-Preis 0).",
   "settings.autoTopupDailyMaxEur": "Auto-Aufladung max./Tag (€)",
   "settings.autoTopupHint": "Aufladung, wenn das Guthaben unter dem Labelpreis liegt. 0 = aus, sonst 10 € (DHL-Minimum) bis TOPUP_MAX_EUR.",
   "settings.printWindowWeekday": "Druckfenster Mo–Fr",

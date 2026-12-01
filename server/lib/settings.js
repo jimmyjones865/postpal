@@ -34,6 +34,8 @@ function intakeFromEnv() {
     autoTopupEur,
     // Default = one top-up per day: a mistake (loop, wrong price) costs at most one charge
     autoTopupDailyMaxEur: envNum('AUTO_TOPUP_DAILY_MAX_EUR', autoTopupEur),
+    // 10× 2 kg DHL coupon price per stamp; a PAK02 label paid by coupon shows price 0
+    paketCouponEur: envNum('PAKET_COUPON_EUR', 6.09),
     printWindowWeekday: process.env.PRINT_WINDOW_WEEKDAY?.trim() || '',
     printWindowWeekend: process.env.PRINT_WINDOW_WEEKEND?.trim() || ''
   };
@@ -62,6 +64,7 @@ const CHECKS = {
     autoTopupEur: v => v === 0 || (isNum(v) && v * 100 >= MIN_TOPUP_CENTS && v * 100 <= TOPUP_MAX_CENTS)
       || `0 (off) or ${MIN_TOPUP_CENTS / 100}–${TOPUP_MAX_CENTS / 100}`,
     autoTopupDailyMaxEur: nonNeg,
+    paketCouponEur: nonNeg,
     printWindowWeekday: checkWindow,
     printWindowWeekend: checkWindow
   }

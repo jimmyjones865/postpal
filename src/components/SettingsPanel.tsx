@@ -584,6 +584,7 @@ export function SettingsPanel({
             </p>
           </div>
           {field('maxLabelsPerDay', t('settings.maxLabelsPerDay'))}
+          {field('paketCouponEur', t('settings.paketCouponEur'), t('settings.paketCouponHint'))}
           <div className="grid grid-cols-2 gap-2">
             {field('autoTopupEur', t('settings.autoTopupEur'))}
             {field('autoTopupDailyMaxEur', t('settings.autoTopupDailyMaxEur'))}

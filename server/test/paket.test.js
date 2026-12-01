@@ -61,7 +61,7 @@ async function setup({ cart } = {}) {
     getLabel: async () => Buffer.from('%PDF-'),
   };
   const storage = { saveLabel: async (pdf, info) => { const l = { id: `l${saved.length + 1}`, ...info }; saved.push(l); return l; } };
-  const settings = { get: () => ({ senderAddress: { name: 'S', company: 'C', street: 'Zimmerstr. 23', postalCode: '10969', city: 'Berlin', country: 'Deutschland' }, printerConfig: { enableDirectPrint: false } }) };
+  const settings = { get: () => ({ senderAddress: { name: 'S', company: 'C', street: 'Zimmerstr. 23', postalCode: '10969', city: 'Berlin', country: 'Deutschland' }, printerConfig: { enableDirectPrint: false }, intake: { paketCouponEur: 6.09 } }) };
   const deps = { storage, settings, pakClient, storagePath: dir, publicUrl: 'http://pp', localUrl: 'http://10.0.0.50:3001', confirmEmail: 'm@x.io', notify: async t => notices.push(t), print: async () => ({ skipped: true }) };
   return { svc: createPaketService(deps), deps, notices, carts, saved, dir };
 }
