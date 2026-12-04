@@ -205,5 +205,10 @@
   "intake.manualTitle": "CM {id}: buy without ship mail?",
   "intake.manualConfirm": "Only if Cardmarket shows the order as paid. A later ship mail for it is ignored.",
   "intake.manualDone": "Order processed: {status}",
-  "intake.manualFailed": "Order not processed"
+  "intake.manualFailed": "Order not processed",
+  "trackingStatus.pre-transit": "Announced",
+  "trackingStatus.transit": "In transit",
+  "trackingStatus.delivered": "Delivered",
+  "trackingStatus.failure": "Problem",
+  "trackingStatus.unknown": "Unknown"
 }

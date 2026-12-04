@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { IntakeOrder, SoldOrder, getIntake, manualCmOrder, submitPaketCart } from '@/services/labelService';
 import { useTranslation } from '@/hooks/useTranslation';
 import { cn } from '@/lib/utils';
+import { TrackingStatus } from '@/components/TrackingStatus';
 
 const REFRESH_MS = 30_000;
 
@@ -228,11 +229,14 @@ export function IntakeView() {
                 <span className={cn('text-xs px-2 py-0.5 rounded border font-mono', statusColor(o.status))}>{o.status}</span>
                 <span className="text-sm min-w-0 basis-full sm:basis-auto sm:flex-1 order-last sm:order-none">{o.summary || o.buyer || o.id}</span>
                 {o.tracking.map(tr => (
-                  <a key={tr.id} href={tr.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
-                    className="text-xs font-mono text-muted-foreground hover:text-primary flex items-center gap-1">
-                    {tr.id}
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <span key={tr.id} className="flex items-center gap-2">
+                    <a href={tr.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+                      className="text-xs font-mono text-muted-foreground hover:text-primary flex items-center gap-1">
+                      {tr.id}
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <TrackingStatus tracking={tr} />
+                  </span>
                 ))}
               </summary>
               <div className="pl-0 sm:pl-[6.75rem] mt-1 text-xs text-muted-foreground">

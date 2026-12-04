@@ -190,6 +190,15 @@ export async function submitPaketCart(cartId: string): Promise<{ status: string;
   return json(await post(`/paket/carts/${encodeURIComponent(cartId)}`));
 }
 
+/** DHL tracking status, absent until DHL knows the number */
+export interface TrackingRef {
+  id: string;
+  url: string;
+  statusCode?: 'pre-transit' | 'transit' | 'delivered' | 'failure' | 'unknown';
+  status?: string | null;
+  statusAt?: string;
+}
+
 export interface IntakeOrder {
   id: string;
   source: 'cm' | 'ui';
@@ -201,7 +210,7 @@ export interface IntakeOrder {
   recipientAddress?: string;
   items: string[];
   note?: string;
-  tracking: { id: string; url: string }[];
+  tracking: TrackingRef[];
   payUrl?: string;
   price?: number | null;
   carts?: number;
@@ -235,7 +244,7 @@ export interface TrackedShipment {
   productName?: string;
   status: string;
   payUrl?: string;
-  tracking: { id: string; url: string }[];
+  tracking: TrackingRef[];
 }
 
 export async function getTracked(): Promise<{ shipments: TrackedShipment[] }> {

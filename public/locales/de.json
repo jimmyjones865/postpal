@@ -205,5 +205,10 @@
   "intake.manualTitle": "CM {id}: ohne Versandmail kaufen?",
   "intake.manualConfirm": "Nur wenn Cardmarket die Bestellung als bezahlt zeigt. Eine spätere Versandmail dazu wird ignoriert.",
   "intake.manualDone": "Bestellung verarbeitet: {status}",
-  "intake.manualFailed": "Bestellung nicht verarbeitet"
+  "intake.manualFailed": "Bestellung nicht verarbeitet",
+  "trackingStatus.pre-transit": "Angekündigt",
+  "trackingStatus.transit": "Unterwegs",
+  "trackingStatus.delivered": "Zugestellt",
+  "trackingStatus.failure": "Problem",
+  "trackingStatus.unknown": "Unbekannt"
 }

@@ -6,6 +6,7 @@ import { TrackedShipment, getTracked, markTrackedDone } from '@/services/labelSe
 import { copyToClipboard } from '@/lib/clipboard';
 import { useTranslation } from '@/hooks/useTranslation';
 import { cn } from '@/lib/utils';
+import { TrackingStatus } from '@/components/TrackingStatus';
 
 const REFRESH_MS = 30_000;
 // Mobile: icon | buyer | action, tracking below. sm+: one table row.
@@ -122,22 +123,25 @@ export function TrackedView() {
               <span className="hidden sm:block text-sm truncate">{s.buyer && s.recipient}</span>
               <div className="col-span-full sm:col-span-1 order-last sm:order-none flex flex-col gap-1 min-w-0">
                 {s.tracking.map(tr => (
-                  <div key={tr.id} className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => copy(tr.id)}
-                      className={cn(
-                        'flex-1 min-w-0 flex items-center justify-between px-2 py-1 rounded-md border font-mono text-xs',
-                        'bg-muted/50 border-border hover:bg-muted transition-all',
-                        copiedId === tr.id && 'animate-flash',
-                      )}
-                    >
-                      <span className="truncate">{tr.id}</span>
-                      <Copy className="w-3 h-3 ml-2 shrink-0 text-muted-foreground" />
-                    </button>
-                    <Button asChild variant="ghost" size="sm" className="h-auto px-2" title="Tracking">
-                      <a href={tr.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3 h-3" /></a>
-                    </Button>
+                  <div key={tr.id} className="flex flex-col gap-1 min-w-0">
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => copy(tr.id)}
+                        className={cn(
+                          'flex-1 min-w-0 flex items-center justify-between px-2 py-1 rounded-md border font-mono text-xs',
+                          'bg-muted/50 border-border hover:bg-muted transition-all',
+                          copiedId === tr.id && 'animate-flash',
+                        )}
+                      >
+                        <span className="truncate">{tr.id}</span>
+                        <Copy className="w-3 h-3 ml-2 shrink-0 text-muted-foreground" />
+                      </button>
+                      <Button asChild variant="ghost" size="sm" className="h-auto px-2" title="Tracking">
+                        <a href={tr.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3 h-3" /></a>
+                      </Button>
+                    </div>
+                    <TrackingStatus tracking={tr} detail />
                   </div>
                 ))}
                 {!s.tracking.length && !s.payUrl && <span className="text-xs font-mono text-destructive">{s.status}</span>}
