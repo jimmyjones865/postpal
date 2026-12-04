@@ -8,8 +8,9 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `routes/labels.js` — list, `GET /:id/pdf` (`?print=1` → cropped), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), purchase (→ `lib/purchase.js`), recover by shopOrderId.
 - `routes/wallet.js` — `POST /wallet/balance` (forces token refresh), `POST /wallet/charge` (Portokasse top-up via `lib/topups.js`).
 - `routes/paket.js` — `/api/paket`: products by country (`ALL` = DE+EU union for the hide list), orders (GET/POST manual), cart-id fallback, `GET /pay/:id`, `GET /pay-all` (303 to DHL or small Nord HTML page).
-- `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first, + `sold` (SOLD mail kept, no ship mail yet); `POST /:orderId/manual` `{ address }` → `manualOrder`.
-- `routes/tracked.js` — `GET /api/tracked`: CM tracked letters + all Paket orders not marked done, with country flag; `POST /:key/done` (`cm:<id>` / `paket:<id>`). State `tracked-done.json`: `since` = first use − 3 days (older = done), done marks pruned with their source order.
+- `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first, + `sold` (SOLD mail kept, no ship mail yet); `POST /:orderId/manual` `{ address }` → `manualOrder`. Tracking entries carry DHL status (below).
+- `routes/tracked.js` — `listShipments` (CM tracked letters + all Paket orders; also the tracker's input). `GET /api/tracked`: those not marked done, with country flag + DHL status; `POST /:key/done` (`cm:<id>` / `paket:<id>`). State `tracked-done.json`: `since` = first use − 3 days (older = done), done marks pruned with their source order.
+- `lib/tracking.js` — DHL Shipment Tracking – Unified poller (spec `track_5.yaml`, v1.5.8): every 6 h, each not-delivered tracking number from `listShipments`, ≥ 1.1 s apart; ≤ 240 calls per Berlin day (quota 250), split over the runs, oldest check first. State `tracking.json` (counter survives restarts). `get(id)` → `{ statusCode, status, statusAt }` merged into each `tracking[]` entry.
 - `lib/settings.js` — UI-editable settings in `PDF_STORAGE_PATH/settings.json`; effective = override ?? env ?? default.
 - `lib/config.js` — sender/printer env vars, `envNum`, `berlinDay`.
 - `lib/purchase.js` — `buyLabel` (reserve shopOrderId → checkout → download → store) and `recoverLabel`; shared by UI route and CM intake.
@@ -104,6 +105,12 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - Manual order (lost ship mail): SOLD pass keeps `sold[id].mail` (buyer, cost, items, amounts — everything but the address; older entries backfilled on the next poll). `manualOrder(id, address)`: refused if the order is known, cancelled or has no `mail`; `decide` runs first so a rejected address records nothing; then SOLD → PAID edit + `processOrder` like a ship mail (no print window, sale push dated now). Runs via `exclusive`: waits for an in-flight poll, blocks new ones. Recorded under the order ID → a late ship mail is a duplicate.
 - Sales push (`lib/sales.js`): every genuine mail reaching `processMail` (skipped/dry-run/retry too; queued ones once the window opens) → sale, not awaited. Letter postage (`postageEur` = `products.json` cost, kept in the order record for recovery) on `bought`; Paket postage (`paketPostageEur`: `item.price`; price 0 on `PAK02` = coupon-paid → `intake.paketCouponEur`, env `PAKET_COUPON_EUR`, default 6.09; 0 on any other product → warn, not sent) when the label is stored. Upsert by shipment ID on turbosales' side.
 - `cm-shipping.json` Paket keys are per destination (ISO3 beats `EU`) because costs collide across countries (EU Päckchen M = DE PAK10 = 11.49). Paket match wins over a letter code; unlisted cost = no label.
+
+### Tracking
+- Key = `DHL_PAKET_API_KEY` (prod, also in Paket sandbox mode); unset → tracker off, routes unchanged.
+- `statusCode` ∈ pre-transit / transit / delivered / failure / unknown; `status` = DHL `description` (its own `status` field is a code like `AE`); `statusAt` = DHL's event time verbatim (may lack a zone = local time at the event). Delivered → never polled again.
+- Tracking number = letter `trackId || voucherId`: national Einschreiben (voucherId only) resolve too; 404 until first scan → no status, retried. International letters often stay `unknown` after leaving DE.
+- 429 / 401 / 403 stop the run; other errors skip one number. Entries dropped when their source order is pruned (14 d).
 
 ### DHL Paket
 - Discord pay links are markdown `[Tailscale](<POSTPAL_URL…>) · [LAN](<POSTPAL_LOCAL_URL…>)`; UI/API get relative `payUrl`/`payAllUrl` (same host the UI runs on).

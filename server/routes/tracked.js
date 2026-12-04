@@ -13,8 +13,34 @@ const START_BACK_MS = 3 * 86_400_000;
 const firstLine = text => (text || '').split('\n').find(l => l.trim())?.trim();
 const flagOf = recipientAddress => countryFlag(getCountryCode(parseAddress(recipientAddress || '').country));
 
+export async function listShipments({ storagePath, storage, paket }) {
+  const [cm, paketOrders, labels] = await Promise.all([readCmOrders(storagePath), paket.listOrders(), storage.getAllLabels()]);
+  const labelById = new Map(labels.map(l => [l.id, l]));
+  const list = [];
+  for (const [id, o] of Object.entries(cm)) {
+    const label = o.status === 'bought' && o.tracked && o.labelId && labelById.get(o.labelId);
+    const trackId = label && (label.trackId || label.voucherId);
+    if (!trackId) continue;
+    list.push({
+      key: `cm:${id}`, kind: 'letter', at: o.at, buyer: o.buyer, flag: flagOf(o.recipientAddress), recipient: firstLine(o.recipientAddress),
+      productName: o.productName, status: o.status,
+      tracking: [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }],
+    });
+  }
+  for (const o of paketOrders) {
+    list.push({
+      key: `paket:${o.id}`, kind: 'parcel', at: o.at, buyer: o.buyer, recipient: firstLine(o.recipientAddress),
+      flag: countryFlag(getCountryCode(o.receiver?.country)) || flagOf(o.recipientAddress),
+      productName: o.productName, status: o.status,
+      payUrl: o.status === 'awaiting-pay' ? o.payUrl : undefined,
+      tracking: o.labels.map(l => ({ id: l.shipmentNumber, url: PAKET_TRACK_URL + encodeURIComponent(l.shipmentNumber) })),
+    });
+  }
+  return list;
+}
+
 /** Tracked shipments (CM tracked letters + all Paket orders) until marked done. State: tracked-done.json { since, done: { key: at } }. */
-export function createTrackedRouter({ storagePath, storage, paket }) {
+export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
   const router = express.Router();
   const file = path.join(storagePath, 'tracked-done.json');
   let queue = Promise.resolve();
@@ -36,38 +62,14 @@ export function createTrackedRouter({ storagePath, storage, paket }) {
   }
 
   const serial = fn => (queue = queue.then(fn, fn));
-
-  async function shipments() {
-    const [cm, paketOrders, labels] = await Promise.all([readCmOrders(storagePath), paket.listOrders(), storage.getAllLabels()]);
-    const labelById = new Map(labels.map(l => [l.id, l]));
-    const list = [];
-    for (const [id, o] of Object.entries(cm)) {
-      const label = o.status === 'bought' && o.tracked && o.labelId && labelById.get(o.labelId);
-      const trackId = label && (label.trackId || label.voucherId);
-      if (!trackId) continue;
-      list.push({
-        key: `cm:${id}`, kind: 'letter', at: o.at, buyer: o.buyer, flag: flagOf(o.recipientAddress), recipient: firstLine(o.recipientAddress),
-        productName: o.productName, status: o.status,
-        tracking: [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }],
-      });
-    }
-    for (const o of paketOrders) {
-      list.push({
-        key: `paket:${o.id}`, kind: 'parcel', at: o.at, buyer: o.buyer, recipient: firstLine(o.recipientAddress),
-        flag: countryFlag(getCountryCode(o.receiver?.country)) || flagOf(o.recipientAddress),
-        productName: o.productName, status: o.status,
-        payUrl: o.status === 'awaiting-pay' ? o.payUrl : undefined,
-        tracking: o.labels.map(l => ({ id: l.shipmentNumber, url: PAKET_TRACK_URL + encodeURIComponent(l.shipmentNumber) })),
-      });
-    }
-    return list;
-  }
+  const shipments = () => listShipments({ storagePath, storage, paket });
 
   router.get('/', async (req, res) => {
     const [state, list] = await Promise.all([serial(loadState), shipments()]);
     const open = list
       .filter(s => !state.done[s.key] && Date.parse(s.at) >= Date.parse(state.since))
-      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+      .map(s => ({ ...s, tracking: s.tracking.map(t => ({ ...t, ...tracker?.get(t.id) })) }));
     res.json({ shipments: open });
   });
 

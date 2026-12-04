@@ -21,7 +21,7 @@ async function readCmState(storagePath) {
 export const readCmOrders = async storagePath => (await readCmState(storagePath)).orders || {};
 
 /** CM intake (cm-orders.json) + Paket orders for the UI, newest first; manual order for a lost ship mail. */
-export function createIntakeRouter({ storagePath, storage, paket, settings, cmIntake }) {
+export function createIntakeRouter({ storagePath, storage, paket, settings, cmIntake, tracker }) {
   const router = express.Router();
 
   router.get('/', async (req, res) => {
@@ -55,6 +55,7 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, cmIn
       orders.push({ id: o.id, source: o.source, at: o.at, buyer: o.buyer, summary: o.summary, recipientAddress: o.recipientAddress, items: itemLines(o.itemList), ...fromPaket(o) });
     }
     orders.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    for (const o of orders) o.tracking = o.tracking.map(t => ({ ...t, ...tracker?.get(t.id) }));
 
     // Price only for what's still to pay; catalog is cached
     await Promise.all(orders.filter(o => o.payUrl).map(async o => {

@@ -12,7 +12,8 @@ import { createPakClient, pakConfigFromEnv } from '../lib/dhl-private-api.js';
 import { createPaketService } from '../lib/paket.js';
 import { createPaketRouter } from './paket.js';
 import { createIntakeRouter } from './intake.js';
-import { createTrackedRouter } from './tracked.js';
+import { createTrackedRouter, listShipments } from './tracked.js';
+import { createTracker } from '../lib/tracking.js';
 import { notify } from '../lib/discord.js';
 import { printWithSettings } from '../lib/print-label.js';
 
@@ -66,8 +67,14 @@ export function createApiRouter() {
 
   router.use('/paket', createPaketRouter(paket));
   let cmIntake;
-  router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, cmIntake: () => cmIntake }));
-  router.use('/tracked', createTrackedRouter({ storagePath: PDF_STORAGE_PATH, storage, paket }));
+  // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
+  const tracker = process.env.DHL_PAKET_API_KEY ? createTracker({
+    storagePath: PDF_STORAGE_PATH,
+    apiKey: process.env.DHL_PAKET_API_KEY,
+    listIds: async () => (await listShipments({ storagePath: PDF_STORAGE_PATH, storage, paket })).flatMap(s => s.tracking.map(t => t.id)),
+  }) : null;
+  router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, cmIntake: () => cmIntake, tracker }));
+  router.use('/tracked', createTrackedRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, tracker }));
 
   // Wallet: balance operations
   router.use('/wallet', createWalletRouter(dhlClient, getCredentials, topups));
@@ -150,6 +157,7 @@ export function createApiRouter() {
     storage.cleanupOldLabels(RETENTION_DAYS);
     // Schedule daily cleanup
     setInterval(() => storage.cleanupOldLabels(RETENTION_DAYS), 24 * 60 * 60 * 1000);
+    tracker?.start();
     cmIntake = startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath: PDF_STORAGE_PATH, paket });
   });
 
