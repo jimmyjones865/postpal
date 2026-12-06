@@ -14,7 +14,7 @@ const GAP_MS = 1100;
  * `calls` counts per Berlin day and survives restarts, so the daily cap holds across deploys.
  */
 export function createTracker({
-  storagePath, apiKey, listIds,
+  storagePath, apiKey, listIds, onDelivered = () => {},
   dailyCalls = 240, intervalMs = 6 * 3600_000,
   fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => new Date(),
 }) {
@@ -75,7 +75,10 @@ export function createTracker({
       state.calls++;
       try {
         const r = await check(id);
+        const was = state.shipments[id]?.statusCode;
         state.shipments[id] = { ...state.shipments[id], ...r, checkedAt: now().toISOString() };
+        if (r?.statusCode === 'delivered' && was !== 'delivered')
+          Promise.resolve().then(() => onDelivered(id, r)).catch(err => logger.warn(`[Tracking] ${id} delivered hook: ${err.message}`));
       } catch (err) {
         logger.warn(`[Tracking] ${id}: ${err.message}`);
         if (err.status === 429 || err.status === 401 || err.status === 403) break;

@@ -12,6 +12,7 @@ import { buyLabel, recoverLabel } from './purchase.js';
 import { printWithSettings } from './print-label.js';
 import { notify, editNotice } from './discord.js';
 import { pushMailSale, pushPostage } from './sales.js';
+import { pushEvents } from './events.js';
 import { plzCityWarning } from './plz-check.js';
 import { archiveMails, archiveFolderFromEnv } from './mail-archive.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
@@ -303,11 +304,12 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   async function finishBought(orderId, base, { label, newBalance }, what) {
     await record(orderId, 'bought', { ...base, labelId: label.id });
     pushPostage(orderId, base.postageEur, base.productName);
+    // DHL sends trackId only for international Einschreiben; domestic ones are tracked by voucherId
+    const trackId = base.tracked && (label.trackId || label.voucherId);
+    pushEvents([{ orderKey: `cm:${orderId}`, kind: 'shipped', at: label.createdAt, ...(trackId && { detail: trackId }) }]);
     const balance = newBalance != null ? `, balance ${(newBalance / 100).toFixed(2)} €` : '';
     const p = await printWithSettings(storage, settings, label.id).catch(err => ({ success: false, error: err.message }));
     const printNote = p.skipped ? 'not printed (direct print off)' : p.success ? 'printed' : `print failed (${p.error}) — reprint from history`;
-    // DHL sends trackId only for international Einschreiben; domestic ones are tracked by voucherId
-    const trackId = base.tracked && (label.trackId || label.voucherId);
     const tracking = trackId ? `\n📦 **${trackId}** [Tracking](<${TRACK_URL}${encodeURIComponent(trackId)}>)` : '';
     const address = base.recipientAddress ? `\n\`\`\`\n${base.recipientAddress}\n\`\`\`` : '';
     await notify(`${base.summary ?? base.buyer}\n✅ CM ${orderId}: ${what}${balance}, ${printNote}${tracking}${address}${state.sold[orderId]?.messageId ? '' : base.itemList ?? ''}`);

@@ -10,6 +10,7 @@ import { catalogPrice } from './dhl-private-api.js';
 import { berlinDay } from './config.js';
 import { archiveMails } from './mail-archive.js';
 import { pushPostage, paketPostageEur } from './sales.js';
+import { pushEvents } from './events.js';
 import { splitStreet, pakExtraLines, pakLocker } from './address-rules.js';
 
 export { splitStreet };
@@ -348,6 +349,7 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
           await save();
           stored.push({ label, item, id, o });
           if (o.cmOrderId) {
+            pushEvents([{ orderKey: `cm:${o.cmOrderId}`, kind: 'shipped', at: label.createdAt, detail: item.shipmentNumber }]);
             const postage = paketPostageEur(item.price, item.productId, settings.get().intake.paketCouponEur);
             if (postage == null) logger.warn('[Paket] Price 0 on', item.productId, 'for', o.cmOrderId, '— no coupon rule, postage not sent');
             else pushPostage(o.cmOrderId, postage, o.productName);

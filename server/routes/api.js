@@ -14,6 +14,7 @@ import { createPaketRouter } from './paket.js';
 import { createIntakeRouter } from './intake.js';
 import { createTrackedRouter, listShipments } from './tracked.js';
 import { createTracker } from '../lib/tracking.js';
+import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
 import { printWithSettings } from '../lib/print-label.js';
 
@@ -68,10 +69,15 @@ export function createApiRouter() {
   router.use('/paket', createPaketRouter(paket));
   let cmIntake;
   // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
+  initEvents(PDF_STORAGE_PATH);
   const tracker = process.env.DHL_PAKET_API_KEY ? createTracker({
     storagePath: PDF_STORAGE_PATH,
     apiKey: process.env.DHL_PAKET_API_KEY,
     listIds: async () => (await listShipments({ storagePath: PDF_STORAGE_PATH, storage, paket })).flatMap(s => s.tracking.map(t => t.id)),
+    onDelivered: async (id, s) => {
+      const orderKey = trackingOrders(await storage.getAllLabels()).get(id);
+      if (orderKey && s.statusAt) pushEvents([{ orderKey, kind: 'delivered', at: s.statusAt, detail: id }]);
+    },
   }) : null;
   router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, cmIntake: () => cmIntake, tracker }));
   router.use('/tracked', createTrackedRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, tracker }));
