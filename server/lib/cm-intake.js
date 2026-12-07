@@ -1,20 +1,20 @@
-// Cardmarket order email → label bought + printed. Handled mails (bought / Paket pay link / SOLD / cancel) are marked read and archived.
+// Cardmarket order → label bought + printed. Orders arrive from intake (POST /api/ship: its parse of the ship mail, or a SOLD mail +
+// typed address), are recorded `received` and processed here (print window, cap, recovery). IMAP only for DHL paid-cart mails.
 
 import fs from 'fs/promises';
 import path from 'path';
 import { ImapFlow } from 'imapflow';
-import { simpleParser } from 'mailparser';
 import { logger } from './logger.js';
-import { matchSubject, matchNotice, parseBody, decide, topHeader, senderProblem, itemBlock } from './cm-email.js';
+import { decide, itemBlock } from './cm-email.js';
 import { getCountryCode } from './country-codes.js';
 import { envNum, berlinDay } from './config.js';
 import { buyLabel, recoverLabel } from './purchase.js';
 import { printWithSettings } from './print-label.js';
-import { notify, editNotice } from './discord.js';
-import { pushMailSale, pushPostage } from './sales.js';
+import { notify } from './discord.js';
+import { pushPostage } from './sales.js';
 import { pushEvents } from './events.js';
 import { plzCityWarning } from './plz-check.js';
-import { archiveMails, archiveFolderFromEnv } from './mail-archive.js';
+import { archiveFolderFromEnv } from './mail-archive.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
 import { parseWindow, printWindowState, showWindow } from './print-window.js';
 import { pakProductName } from './paket.js';
@@ -27,10 +27,10 @@ const NOT_SPENT = new Set(['dry-run', 'failed', 'retry']);
 const RECOVER = new Set(['uncertain', 'bought-unstored', 'interrupted', 'error']);
 // Gives DHL time to finish a checkout whose response was lost before a 404 is trusted
 const RECOVER_AFTER_MS = 60_000;
-// Mail seen but not processed yet: picked up again on the next poll
-const WAITING = new Set(['retry', 'queued']);
-// Mail no longer needed: label bought or Paket order created. Others stay in the inbox as a to-do.
-const ARCHIVE = new Set(['bought', 'paket']);
+// Accepted from intake, not processed yet: picked up by the next pass (mail data kept in the order)
+const WAITING = new Set(['received', 'retry', 'queued']);
+// Carried from one status to the next: a retry or queued order is processed again from them
+const KEEP = ['buyer', 'mail', 'soldPosted', 'manual'];
 export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
 
 let stopping = false;
@@ -44,7 +44,7 @@ export function stopCmIntake() {
   return current;
 }
 
-/** → { manualOrder, pollNow }, or undefined when intake is off (no MAIL_*). */
+/** → { ship, pollNow }. Without MAIL_* no DHL paid-mail polling; orders from intake still work. */
 export function startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath, paket, createImap = opts => new ImapFlow(opts) }) {
   const cfg = {
     host: process.env.MAIL_SERVER,
@@ -82,17 +82,17 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
   applySettings();
-  if (!cfg.host || !cfg.user || !cfg.pass) {
-    logger.info('[CM] MAIL_SERVER/MAIL_USERNAME/MAIL_PASSWORD not set, email intake off');
-    return;
-  }
+  const mailOn = Boolean(cfg.host && cfg.user && cfg.pass);
+  if (!mailOn) logger.info('[CM] MAIL_SERVER/MAIL_USERNAME/MAIL_PASSWORD not set, no DHL paid-mail polling');
 
   const statePath = path.join(storagePath, 'cm-orders.json');
   const costTablePath = process.env.CM_SHIPPING_PATH || new URL('../cm-shipping.json', import.meta.url).pathname;
   const productsPath = path.join(process.env.STATIC_PATH || new URL('../public', import.meta.url).pathname, 'products.json');
   let state;
   let running = false;
+  let again = false;
   let failing = false;
+  let mailFailing = false;
 
   /** What live mode needs that is missing; checked once so a bad config can't top up and then fail every order. */
   function liveConfigProblems() {
@@ -108,9 +108,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
 
   async function saveState() {
     const cutoff = Date.now() - KEEP_MS;
-    for (const map of [state.orders, state.foreign, state.sold]) {
-      for (const [id, o] of Object.entries(map)) if (Date.parse(o.at) < cutoff) delete map[id];
-    }
+    for (const [id, o] of Object.entries(state.orders)) if (Date.parse(o.at) < cutoff) delete state.orders[id];
     const tmp = `${statePath}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(state, null, 2));
     await fs.rename(tmp, statePath);
@@ -124,11 +122,8 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       // First start: only mail arriving from now on, never backfill
       state = { startedAt: new Date().toISOString(), orders: {} };
     }
-    state.foreign ||= {};
-    state.sold ||= {};
-    // SOLD tracking starts now: older SOLD mails in the lookback are never posted
-    state.soldSince ||= new Date().toISOString();
-    delete state.topups; // moved to topups.json
+    // SOLD notices + mail reading moved to intake
+    for (const k of ['topups', 'foreign', 'sold', 'soldSince']) delete state[k];
     const interrupted = Object.entries(state.orders).filter(([, o]) => o.status === 'processing');
     for (const [id, order] of interrupted) {
       order.status = 'interrupted';
@@ -144,7 +139,9 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   }
 
   async function record(orderId, status, detail) {
-    state.orders[orderId] = { status, at: new Date().toISOString(), ...detail };
+    const prev = state.orders[orderId] || {};
+    const kept = Object.fromEntries(KEEP.filter(k => k in prev).map(k => [k, prev[k]]));
+    state.orders[orderId] = { status, at: new Date().toISOString(), ...kept, ...detail };
     await saveState();
   }
 
@@ -193,15 +190,15 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
 
-  /** parsed: parseBody result + subjectOrderId, from a ship mail or a SOLD mail + typed address. */
+  /** parsed: intake's parse of the ship mail (or SOLD mail + typed address) + subjectOrderId. */
   async function processOrder(subjectOrderId, buyer, parsed, { costTable, products }) {
     const n = parsed.itemCount ?? '?';
     const decision = decide(parsed, { costTable, products, boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
     const plzWarning = decision.ok ? await plzCityWarning(decision.receiver) : null;
     const summary = `${buyer}: ${n} item${n === 1 ? '' : 's'} @ ${parsed.totalEur ?? '?'} €${plzWarning ? `\n⚠️ ${plzWarning}` : ''}`;
     const itemList = cfg.itemsList ? itemBlock(parsed.items) : '';
-    // SOLD message (edited to PAID) already shows the items
-    const soldPosted = Boolean(state.sold[subjectOrderId]?.messageId);
+    // intake's SOLD message (edited to PAID) already shows the items
+    const soldPosted = Boolean(state.orders[subjectOrderId]?.soldPosted);
     const say = line => notify(`${summary}\n${line}${soldPosted ? '' : itemList}`);
     const rawAddress = parsed.addressLines?.join('\n') ?? '(none)';
     // Shown in the UI intake view
@@ -311,7 +308,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     const printNote = p.skipped ? 'not printed (direct print off)' : p.success ? 'printed' : `print failed (${p.error}) — reprint from history`;
     const tracking = trackId ? `\n📦 **${trackId}** [Tracking](<${TRACK_URL}${encodeURIComponent(trackId)}>)` : '';
     const address = base.recipientAddress ? `\n\`\`\`\n${base.recipientAddress}\n\`\`\`` : '';
-    await notify(`${base.summary ?? base.buyer}\n✅ CM ${orderId}: ${what}${balance}, ${printNote}${tracking}${address}${state.sold[orderId]?.messageId ? '' : base.itemList ?? ''}`);
+    await notify(`${base.summary ?? base.buyer}\n✅ CM ${orderId}: ${what}${balance}, ${printNote}${tracking}${address}${state.orders[orderId]?.soldPosted ? '' : base.itemList ?? ''}`);
   }
 
   /**
@@ -366,101 +363,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
 
-  const ago = ms => {
-    const m = Math.max(0, Math.round(ms / 60_000));
-    return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
-  };
-  /** SOLD message text for its current state: unpaid, paid (after how long) or cancelled. */
-  function soldText(orderId, s) {
-    const head = s.final === 'paid' ? `🟢 PAID after ${ago(Date.parse(s.paidAt) - Date.parse(s.mailAt))}`
-      : s.final === 'cancelled' ? `❌ CANCELLED${s.reason ? ` — ${s.reason}` : ''}` : '🟡 SOLD, unpaid';
-    return `${head} · CM ${orderId}\n${s.body}`;
-  }
-
-  /** First sight of a ship mail: the order's SOLD message → paid. Silent edit; the label notice posts separately. */
-  async function markPaid(orderId, paidAt) {
-    const s = state.sold[orderId];
-    if (!s?.messageId || s.final) return;
-    Object.assign(s, { final: 'paid', paidAt: new Date(paidAt || Date.now()).toISOString() });
-    await saveState();
-    await editNotice(s.messageId, soldText(orderId, s));
-  }
-
-  /**
-   * SOLD mail → one Discord message, its id kept in state.sold (pruned with orders, 14 d > CM's 7-day payment window).
-   * Cancel mail → that message edited. Runs before the ship pass so same-poll SOLD + ship edit in order.
-   * Handled SOLD mails (posted, or covered by a seen ship mail) and applied cancels are archived.
-   */
-  async function pollNotices(client) {
-    const soldSince = new Date(state.soldSince);
-    const since = new Date(Math.max(soldSince, Date.now() - 7 * 86_400_000));
-    for (const folder of cfg.folders) {
-      if (stopping) return;
-      const lock = await client.getMailboxLock(folder, { readOnly: !cfg.archiveFolder || folder === cfg.archiveFolder });
-      try {
-        const uids = await client.search(
-          { since, or: [{ subject: 'SOLD' }, { subject: 'Verkauf' }, { subject: 'cancelled' }, { subject: 'storniert' }] },
-          { uid: true }
-        ) || [];
-        const todo = [];
-        for (let i = 0; i < uids.length; i += 200) {
-          const query = { envelope: true, internalDate: true, headers: ['authentication-results'] };
-          for await (const msg of client.fetch(uids.slice(i, i + 200), query, { uid: true })) {
-            const n = matchNotice(msg.envelope?.subject);
-            if (!n || msg.internalDate < soldSince) continue;
-            // Nothing is bought from these: a non-CM mail is only logged
-            const problem = senderProblem(msg.envelope.from?.[0]?.address, topHeader(msg.headers, 'authentication-results'));
-            if (problem) { warnOnce(`[CM] ${n.kind} mail for ${n.orderId} ignored: ${problem}`); continue; }
-            todo.push({ uid: msg.uid, date: msg.envelope.date || msg.internalDate, ...n });
-          }
-        }
-        for (const { uid, date, kind, orderId, buyer, reason } of todo) {
-          const s = state.sold[orderId];
-          if (kind === 'cancelled') {
-            if (!s?.messageId || s.final) continue;
-            Object.assign(s, { final: 'cancelled', reason });
-            await saveState();
-            await editNotice(s.messageId, soldText(orderId, s));
-            continue;
-          }
-          // Ship mail already seen (other folder first, or arrived before SOLD tracking): its notice covers it
-          if (state.orders[orderId] || (s && (s.mail || s.final))) continue;
-          const msg = await client.fetchOne(uid, { source: true }, { uid: true });
-          if (!msg?.source) continue;
-          const p = parseBody((await simpleParser(msg.source)).text);
-          // Everything a ship mail has except the address: lets a lost ship mail be replaced by hand (manualOrder)
-          const mail = { buyer, costEur: p.costEur, items: p.items, itemCount: p.itemCount, totalEur: p.totalEur, commissionEur: p.commissionEur, netEur: p.netEur };
-          if (s) {
-            // Posted before SOLD data was kept
-            s.mail = mail;
-            await saveState();
-            continue;
-          }
-          const n = p.itemCount ?? '?';
-          const entry = { at: new Date().toISOString(), mailAt: new Date(date).toISOString(), body: `${buyer}: ${n} item${n === 1 ? '' : 's'} @ ${p.totalEur ?? '?'} €${cfg.itemsList ? itemBlock(p.items) : ''}`, mail };
-          state.sold[orderId] = entry;
-          entry.messageId = await notify(soldText(orderId, entry), { wait: true });
-          await saveState();
-        }
-        const handled = ({ kind, orderId }) => kind === 'cancelled'
-          ? state.sold[orderId]?.final === 'cancelled'
-          : Boolean(state.sold[orderId] || state.orders[orderId]);
-        await archiveMails(client, folder, todo.filter(handled).map(m => m.uid), cfg.archiveFolder);
-      } finally {
-        lock.release();
-      }
-    }
-  }
-
-  /** Not from Cardmarket: noticed once per message, never recorded under the order ID (a fake must not block the real order). */
-  async function rejectForeign(msg, folder, orderId, reason) {
-    const key = msg.envelope?.messageId || `${folder}:${msg.uid}`;
-    if (state.foreign[key]) return;
-    state.foreign[key] = { at: new Date().toISOString(), orderId, reason };
-    await saveState();
-    await notify(`🚫 CM ${orderId}: mail ignored — ${reason}. Not from Cardmarket?`);
-  }
-
   const loadTables = async () => ({
     costTable: JSON.parse(await fs.readFile(costTablePath, 'utf8')),
     products: JSON.parse(await fs.readFile(productsPath, 'utf8'))
@@ -470,7 +372,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   async function orderFailed(orderId, buyer, err) {
     logger.error(`[CM] Order ${orderId} failed:`, err);
     const prev = state.orders[orderId];
-    if (!prev || ['processing', 'retry', 'queued'].includes(prev.status)) {
+    if (!prev || ['processing', 'received', 'retry', 'queued'].includes(prev.status)) {
       // Purchase fields kept: an error mid-purchase may have been paid (cap, lookup by shopOrderId)
       const { status: _s, at: _a, ...keep } = prev || {};
       await record(orderId, 'error', { ...keep, error: err.message });
@@ -486,7 +388,32 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
 
-  async function pollOnce() {
+  /** received / queued / retry orders → processed from their stored mail data. Outside the print window a new order is queued (manual: no window). */
+  async function processWaiting(tables) {
+    for (const [orderId, o] of Object.entries(state.orders)) {
+      if (stopping) return;
+      if (!WAITING.has(o.status) || !o.mail) continue;
+      if (!o.manual) {
+        const win = printWindowState(cfg.windows);
+        if (!win.open) {
+          if (o.status === 'received') {
+            await record(orderId, 'queued', { opens: win.opens });
+            await notify(`${o.buyer}\n⏰ CM ${orderId}: queued until ${win.opens}`);
+          }
+          continue;
+        }
+      }
+      logger.info(`[CM] Processing order ${orderId}`);
+      try {
+        await processOrder(orderId, o.buyer, { subjectOrderId: orderId, ...o.mail }, tables);
+      } catch (err) {
+        await orderFailed(orderId, o.buyer, err);
+      }
+    }
+  }
+
+  /** Paid DHL Paket carts arrive by mail: payment is manual, so handled in dry run too. */
+  async function pollDhlMails() {
     const client = createImap({
       host: cfg.host,
       port: cfg.port,
@@ -494,81 +421,34 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       auth: { user: cfg.user, pass: cfg.pass },
       logger: false
     });
-    client.on('error', err => logger.warn('[CM] IMAP error:', err.message));
+    client.on('error', err => logger.warn('[Paket] IMAP error:', err.message));
     try {
       await client.connect();
-      const tables = await loadTables();
-      if (!cfg.dryRun) await recoverPending();
-      await pollNotices(client).catch(err => logger.error('[CM] SOLD poll failed:', err.message));
-      const startedAt = new Date(state.startedAt);
-      // 7-day lookback bounds the search as the archive grows; covers up to a week of downtime
-      const since = new Date(Math.max(startedAt, Date.now() - 7 * 86_400_000));
-      for (const folder of cfg.folders) {
-        if (stopping) break;
-        const lock = await client.getMailboxLock(folder, { readOnly: !cfg.archiveFolder || folder === cfg.archiveFolder });
-        try {
-          const uids = await client.search(
-            { since, or: [{ subject: 'Bitte versenden' }, { subject: 'Please ship' }] },
-            { uid: true }
-          ) || [];
-          const candidates = [];
-          const foreign = [];
-          const genuine = [];
-          // Chunked: servers cap command length (4096 bytes seen)
-          for (let i = 0; i < uids.length; i += 200) {
-            const query = { envelope: true, internalDate: true, headers: ['authentication-results'] };
-            for await (const msg of client.fetch(uids.slice(i, i + 200), query, { uid: true })) {
-              const { orderId, buyer } = matchSubject(msg.envelope?.subject) || {};
-              if (!orderId || msg.internalDate < startedAt) continue;
-              // Sender before dedupe: a fake reusing a known order ID still gets its notice
-              const problem = senderProblem(msg.envelope.from?.[0]?.address, topHeader(msg.headers, 'authentication-results'));
-              if (problem) { foreign.push({ msg, orderId, problem }); continue; }
-              genuine.push({ uid: msg.uid, orderId });
-              const known = state.orders[orderId];
-              if (!known) await markPaid(orderId, msg.envelope.date || msg.internalDate);
-              if (!known || WAITING.has(known.status)) candidates.push({ uid: msg.uid, orderId, buyer });
-            }
-          }
-          for (const { msg, orderId, problem } of foreign) await rejectForeign(msg, folder, orderId, problem);
-          for (const { uid, orderId, buyer } of candidates) {
-            if (stopping) break;
-            const known = state.orders[orderId];
-            if (known && !WAITING.has(known.status)) continue; // same order mailed twice in one poll
-            const win = printWindowState(cfg.windows);
-            if (!win.open) {
-              // Mail stays in the mailbox; the first poll inside the window processes it
-              if (!known) {
-                await record(orderId, 'queued', { buyer, opens: win.opens });
-                await notify(`${buyer}\n⏰ CM ${orderId}: queued until ${win.opens}`);
-              }
-              continue;
-            }
-            const msg = await client.fetchOne(uid, { source: true }, { uid: true });
-            if (!msg?.source) continue; // moved to another folder since the search; found there next poll
-            logger.info(`[CM] Processing order ${orderId} (${folder})`);
-            try {
-              const mail = await simpleParser(msg.source);
-              await processOrder(orderId, buyer, { subjectOrderId: orderId, ...parseBody(mail.text) }, tables);
-            } catch (err) {
-              await orderFailed(orderId, buyer, err);
-            }
-          }
-          await archiveMails(client, folder, genuine.filter(m => ARCHIVE.has(state.orders[m.orderId]?.status)).map(m => m.uid), cfg.archiveFolder);
-        } finally {
-          lock.release();
-        }
-      }
-      // Paid DHL Paket carts: payment is manual, so handled in dry run too
-      if (paket && !stopping) await paket.pollMails(client, cfg.folders, cfg.archiveFolder).catch(err => logger.error('[Paket] Mail poll failed:', err.message));
+      await paket.pollMails(client, cfg.folders, cfg.archiveFolder);
       await client.logout();
-      if (failing) await notify('✅ CM mail polling recovered.');
-      failing = false;
+      if (mailFailing) await notify('✅ DHL mail polling recovered.');
+      mailFailing = false;
     } catch (err) {
-      logger.error('[CM] Poll failed:', err.message);
-      if (!failing) await notify(`⚠️ CM mail polling failing: ${err.message}`);
-      failing = true;
+      logger.error('[Paket] Mail poll failed:', err.message);
+      if (!mailFailing) await notify(`⚠️ DHL mail polling failing: ${err.message}`);
+      mailFailing = true;
       client.close();
     }
+  }
+
+  async function pollOnce({ mail }) {
+    try {
+      const tables = await loadTables();
+      if (!cfg.dryRun) await recoverPending();
+      await processWaiting(tables);
+      if (failing) await notify('✅ CM intake recovered.');
+      failing = false;
+    } catch (err) {
+      logger.error('[CM] Pass failed:', err.message);
+      if (!failing) await notify(`⚠️ CM intake failing: ${err.message}`);
+      failing = true;
+    }
+    if (mail && mailOn && paket && !stopping) await pollDhlMails();
   }
 
   let lastSummary;
@@ -592,12 +472,24 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     lastSummary = summary;
   }
 
-  function poll() {
-    if (running || stopping) return;
+  /** One pass; mail: false = orders only (after a ship request). A request during a pass runs another one after it. */
+  function poll({ mail = true } = {}) {
+    if (stopping) return current;
+    if (running) {
+      again = true;
+      return current;
+    }
     running = true;
-    current = refreshSettings().then(pollOnce)
+    current = refreshSettings().then(() => pollOnce({ mail }))
       .catch(err => logger.error('[CM] Poll failed:', err.message))
-      .finally(() => { running = false; });
+      .finally(() => {
+        running = false;
+        if (again) {
+          again = false;
+          poll({ mail: false });
+        }
+      });
+    return current;
   }
 
   /** Runs fn after any in-flight poll and blocks new polls meanwhile: a ship mail can't race a manual order. */
@@ -610,43 +502,45 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   }
 
   /**
-   * Paid order whose ship mail never came: its SOLD mail data + the address typed from the CM order page,
-   * then the same path as a ship mail (no print window: someone is there). Recorded under the order ID,
-   * so a late ship mail is a duplicate. → { status, note } or { error, code } (nothing recorded).
+   * POST /api/ship from intake: { orderId, buyer, parsed, soldPosted, manual }. Recorded `received` (mail data kept) → 202, processed
+   * right after. Known order: 200 (duplicate ship mail) or 202 while still waiting. manual = paid order whose ship mail never came
+   * (SOLD mail + address typed from the CM order page): decide checked first so a typo can be fixed and resent (400), no print window,
+   * 409 when the order is known. → { code, status } or { code, error }.
    */
-  async function manualOrder(orderId, address) {
+  async function ship({ orderId, buyer, parsed, soldPosted, manual } = {}) {
+    if (typeof orderId !== 'string' || !/^\d+$/.test(orderId)) return { code: 400, error: 'orderId = digits' };
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) return { code: 400, error: 'parsed mail required' };
     await ready;
-    if (!state || stopping) return { error: 'CM intake not running', code: 503 };
-    return exclusive(async () => {
-      await refreshSettings();
-      const s = state.sold[orderId];
+    if (!state || stopping) return { code: 503, error: 'CM intake not running' };
+    const r = await exclusive(async () => {
       const known = state.orders[orderId];
-      if (known) return { error: `already handled (${known.status})`, code: 409 };
-      if (!s?.mail) return { error: 'no SOLD mail on record for this order', code: 404 };
-      if (s.final === 'cancelled') return { error: 'order was cancelled', code: 409 };
-      const { buyer, ...fields } = s.mail;
-      const parsed = { subjectOrderId: orderId, orderId, addressLines: address.split('\n').map(l => l.trim()).filter(Boolean), ...fields };
-      const tables = await loadTables();
-      // Checked first so a typo can be fixed and resent: a skipped order is final
-      const check = decide(parsed, { ...tables, boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
-      if (!check.ok) return { error: check.reason, code: 400 };
-      logger.info(`[CM] Manual order ${orderId}`);
-      await markPaid(orderId, Date.now());
-      try {
-        // intake sends sales from mails; a typed-in address means Carl saw it paid with no ship mail
-        pushMailSale(orderId, buyer, parsed, new Date());
-        await processOrder(orderId, buyer, parsed, tables);
-      } catch (err) {
-        await orderFailed(orderId, buyer, err);
+      if (known && manual) return { code: 409, error: `already handled (${known.status})` };
+      if (known && !WAITING.has(known.status)) return { code: 200, status: known.status };
+      if (known) {
+        // Queued before orders came from intake: no mail data stored yet
+        if (!known.mail) {
+          Object.assign(known, { mail: parsed, buyer: known.buyer || buyer, soldPosted: Boolean(soldPosted) });
+          await saveState();
+          poll({ mail: false });
+        }
+        return { code: 202, status: known.status };
       }
-      const o = state.orders[orderId];
-      return { status: o?.status, note: o?.reason || o?.error };
+      if (manual) {
+        await refreshSettings();
+        const check = decide({ subjectOrderId: orderId, ...parsed }, { ...await loadTables(), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+        if (!check.ok) return { code: 400, error: check.reason };
+      }
+      await record(orderId, 'received', { buyer: typeof buyer === 'string' ? buyer : '', mail: parsed, soldPosted: Boolean(soldPosted), manual: Boolean(manual) });
+      logger.info(`[CM] Received order ${orderId}${manual ? ' (manual)' : ''}`);
+      return { code: 202, status: 'received' };
     });
+    if (r.status === 'received') poll({ mail: false });
+    return r;
   }
 
   const ready = loadState()
     .then(() => {
-      logger.info(`[CM] Email intake on, polling ${cfg.folders.join(' + ')} every ${cfg.pollMs / 1000}s, since ${state.startedAt}`);
+      logger.info(`[CM] Intake on (orders from intake), pass every ${cfg.pollMs / 1000}s${mailOn ? `, DHL mails in ${cfg.folders.join(' + ')}` : ''}`);
       poll();
       timer = setInterval(poll, cfg.pollMs);
     })
@@ -656,5 +550,5 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     });
 
   // pollNow: tests
-  return { manualOrder, pollNow: () => { poll(); return current; } };
+  return { ship, pollNow: () => poll() };
 }

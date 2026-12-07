@@ -1,40 +1,8 @@
-// Cardmarket "please ship" email → order data. Two templates (EN/DE), same layout.
+// Cardmarket order (parsed by intake from the ship mail) → label decision; header helpers for the DHL paid-mail check.
 
 import { parseAddress } from './european-address-parser.js';
 import { prepareReceiver, pakLocker } from './address-rules.js';
 import { getCountryCode, EU_ISO3 } from './country-codes.js';
-
-const SUBJECT_PATTERNS = [
-  /^Bestellung (\d+) für (.+): Bitte versenden$/,
-  /^Shipment (\d+) for (.+): Please ship$/
-];
-
-/** { orderId, buyer } from the subject, or null for any other mail. */
-export function matchSubject(subject) {
-  for (const re of SUBJECT_PATTERNS) {
-    const m = (subject || '').trim().match(re);
-    if (m) return { orderId: m[1], buyer: m[2] };
-  }
-  return null;
-}
-
-const NOTICE_PATTERNS = [
-  [/^Shipment (\d+) for (.+): SOLD$/, 'sold'],
-  [/^Bestellung (\d+) für (.+): Verkauf$/, 'sold'],
-  [/^Shipment (\d+) for (.+?) has been cancelled(?:: (.+))?$/, 'cancelled'],
-  [/^Bestellung (\d+) für (.+?) wurde storniert(?:: (.+))?$/, 'cancelled']
-];
-
-/** SOLD (unpaid) or cancelled mail → { kind, orderId, buyer, reason }, else null. */
-export function matchNotice(subject) {
-  for (const [re, kind] of NOTICE_PATTERNS) {
-    const m = (subject || '').trim().match(re);
-    if (m) return { kind, orderId: m[1], buyer: m[2], reason: m[3]?.replace(/\.$/, '') ?? null };
-  }
-  return null;
-}
-
-const CM_DOMAIN =/^(?:[\w-]+\.)*cardmarket\.com$/i;
 
 /** First (= added by the receiving server) instance of a header from a raw header block, unfolded. */
 export function topHeader(raw, name) {
@@ -45,75 +13,6 @@ export function topHeader(raw, name) {
 /** Authentication-Results shows DKIM pass for domainRe (a regex source) or a subdomain of it. */
 export function dkimPasses(authResults, domainRe) {
   return new RegExp(`\\bdkim=pass\\b[^;]*\\bheader\\.d=(?:[\\w-]+\\.)*${domainRe}(?=[\\s;]|$)`, 'i').test(authResults);
-}
-
-/**
- * Null if the mail is from Cardmarket, else the reason. Domain, not full address: CM may change the sender.
- * DKIM is checked only when the receiving server added Authentication-Results.
- */
-export function senderProblem(fromAddress, authResults) {
-  const domain = (fromAddress || '').split('@').pop();
-  if (!fromAddress?.includes('@') || !CM_DOMAIN.test(domain)) return `sender ${fromAddress || '(none)'} is not cardmarket.com`;
-  if (authResults && !dkimPasses(authResults, 'cardmarket\\.com')) {
-    return 'no DKIM pass for cardmarket.com';
-  }
-  return null;
-}
-
-// CM language names, EN + DE mails: a "..."-cut last segment counts only if it is a whole one
-const LANGUAGES = new Set([
-  'English', 'French', 'German', 'Spanish', 'Italian', 'Simplified Chinese', 'Japanese', 'Portuguese', 'Russian', 'Korean', 'Traditional Chinese',
-  'Englisch', 'Französisch', 'Deutsch', 'Spanisch', 'Italienisch', 'Chinesisch (vereinfacht)', 'Japanisch', 'Portugiesisch', 'Russisch', 'Koreanisch', 'Chinesisch (traditionell)'
-]);
-
-/**
- * "Name (Set) - R - English - …", cut by CM at ~70 chars with "...". Lost parts are null;
- * a cut set keeps its prefix ("Secret La"), so callers can still prefix-match it.
- */
-export function parseItem(raw) {
-  const cut = /\.\.\.$/.test(raw);
-  const core = raw.replace(/ ?-? ?\.\.\.$/, '');
-  const r = core.match(/^(.*?) - ([A-Z]{1,3})(?: - (.*))?$/);
-  const title = r ? r[1] : core;
-  const rest = r?.[3]?.split(' - ') ?? [];
-  const lang = rest[0] && (rest.length > 1 || !cut || LANGUAGES.has(rest[0])) ? rest[0] : null;
-  const t = title.match(/^(.*) \(([^()]*)\)$/) || (cut && !r ? title.match(/^(.*) \(([^()]*)$/) : null);
-  return { name: (t ? t[1] : title).trim(), set: t?.[2] || null, rarity: r?.[2] ?? null, lang };
-}
-
-/**
- * Extracts order ID, address lines, shipping cost, items, item count (sum of quantities), total, commission and net from the plain-text body.
- * Returns { orderId, addressLines, costEur, items, itemCount, totalEur, commissionEur, netEur } with null for anything not found (items: []).
- * Item: { raw, qty, name, set, rarity, lang, price } (price per unit, as in the mail: "1,72").
- */
-export function parseBody(text) {
-  const body = (text || '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trim()).join('\n');
-  const amount = label => body.match(new RegExp(`^(?:${label}):? +(\\d{1,3}(?:\\.\\d{3})*,\\d{2}) EUR$`, 'm'))?.[1] ?? null;
-
-  const orderId = body.match(/^(?:Shipment|Bestellnummer:) (\d+)$/m)?.[1] ?? null;
-  const block = body.match(/^Status: .*\n([\s\S]*?)\n(?:Tracking|Sendungsverfolgung):/m)?.[1];
-  const addressLines = block ? block.split('\n').filter(Boolean) : null;
-  const cost = body.match(/^(?:Shipping|Versandkosten)\s+(\d+),(\d{2}) EUR$/m);
-  const costEur = cost ? `${cost[1]}.${cost[2]}` : null;
-  // Columns are space-padded
-  const items = [...body.matchAll(/^(\d+)x (.+?) +(\d{1,3}(?:\.\d{3})*,\d{2}) EUR$/gm)].map(m => ({
-    raw: m[2],
-    qty: Number(m[1]),
-    ...parseItem(m[2]),
-    price: m[3]
-  }));
-  const itemCount = items.length ? items.reduce((sum, i) => sum + i.qty, 0) : null;
-
-  return {
-    orderId,
-    addressLines: addressLines?.length ? addressLines : null,
-    costEur,
-    items,
-    itemCount,
-    totalEur: amount('Total|Gesamtbetrag'),
-    commissionEur: amount('Commission|Gebühren'),
-    netEur: amount('Net sale price|Auszahlungsbetrag')
-  };
 }
 
 const MAX_ITEM_LINES = 5;

@@ -1,0 +1,25 @@
+{
+ "orderId": "1300000001",
+ "addressLines": [
+  "Renée Strauß",
+  "Brühlstraße 12",
+  "67069 Ludwigshafen",
+  "Germany"
+ ],
+ "costEur": "1.25",
+ "items": [
+  {
+   "raw": "Academy Manufactor (V.1) (Secret Lair Drop Series) - R - English...",
+   "qty": 1,
+   "name": "Academy Manufactor (V.1)",
+   "set": "Secret Lair Drop Series",
+   "rarity": "R",
+   "lang": "English",
+   "price": "9,95"
+  }
+ ],
+ "itemCount": 1,
+ "totalEur": "11,20",
+ "commissionEur": "0,50",
+ "netEur": "10,70"
+}

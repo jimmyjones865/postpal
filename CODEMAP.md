@@ -4,11 +4,11 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 
 ## Server (`server/`)
 - `index.js` — Express app: JSON body, `/api` router, static frontend, SPA fallback, graceful shutdown.
-- `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, config, `GET/PATCH /settings`, parse-address; daily retention cleanup.
+- `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, config, `GET/PATCH /settings`, parse-address; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status } }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders).
 - `routes/labels.js` — list, `GET /:id/pdf` (`?print=1` → cropped), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), purchase (→ `lib/purchase.js`), recover by shopOrderId.
 - `routes/wallet.js` — `POST /wallet/balance` (forces token refresh), `POST /wallet/charge` (Portokasse top-up via `lib/topups.js`).
 - `routes/paket.js` — `/api/paket`: products by country (`ALL` = DE+EU union for the hide list), orders (GET/POST manual), cart-id fallback, `GET /pay/:id`, `GET /pay-all` (303 to DHL or small Nord HTML page).
-- `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first, + `sold` (SOLD mail kept, no ship mail yet); `POST /:orderId/manual` `{ address }` → `manualOrder`. Tracking entries carry DHL status (below).
+- `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first. Tracking entries carry DHL status (below).
 - `routes/tracked.js` — `listShipments` (CM tracked letters + all Paket orders; also the tracker's input). `GET /api/tracked`: those not marked done, with country flag + DHL status; `POST /:key/done` (`cm:<id>` / `paket:<id>`). State `tracked-done.json`: `since` = first use − 3 days (older = done), done marks pruned with their source order.
 - `lib/tracking.js` — DHL Shipment Tracking – Unified poller (`onDelivered(id, status)` once per number turning delivered) (spec `track_5.yaml`, v1.5.8): every 6 h, each not-delivered tracking number from `listShipments`, ≥ 1.1 s apart; ≤ 240 calls per Berlin day (quota 250), split over the runs, oldest check first. State `tracking.json` (counter survives restarts). `get(id)` → `{ statusCode, status, statusAt }` merged into each `tracking[]` entry.
 - `lib/settings.js` — UI-editable settings in `PDF_STORAGE_PATH/settings.json`; effective = override ?? env ?? default.
@@ -17,13 +17,13 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/dhl-api.js` — Internetmarke client: auth token cache, cart, checkout, retrieve, wallet charge, refund + refund state; 30 s timeout.
 - `lib/dhl-private-api.js` — DHL Parcel DE Private Shipping client: catalog + `catalogPrice`, `createCart`, `getCart`, `getLabel`.
 - `lib/paket.js` — DHL Paket orders (`paket-orders.json`): pay links, pay-all, paid-mail polling → label → print, daily unpaid reminder.
-- `lib/cm-intake.js` — Cardmarket email intake: IMAP poll → decide → buy → print → Discord; state in `cm-orders.json`. Returns `{ manualOrder, pollNow }` (undefined when off); `createImap` injectable (tests).
-- `lib/cm-email.js` — pure CM mail parsing + `decide` (all no-buy rules, Paket vs letter); tested. Items split name/set/rarity/lang; CM cuts lines at ~70 chars → lost parts null, a cut set keeps its prefix.
+- `lib/cm-intake.js` — CM orders from intake (`ship`) → decide → buy → print → label notice; state in `cm-orders.json`. Pass every `MAIL_POLL_SECONDS`: recover, process waiting orders, DHL paid-cart mails (IMAP, only with `MAIL_*`). Returns `{ ship, pollNow }`; `createImap` injectable (tests).
+- `lib/cm-email.js` — `decide` (all no-buy rules, Paket vs letter) on intake's parsed mail, `itemBlock`, header helpers for the DHL mail check; tested. Mail parsing lives in intake (`cm.js`).
 - `lib/plz-check.js` — DE PLZ vs city via OpenPLZ API; warn-only line in CM order summary, never blocks.
 - `lib/discord.js` — webhook notices, never throws; `notify(text, { wait })` → message id, `editNotice(id, text)` (no time limit, edits don't ping).
-- `lib/sales.js` — sale + postage + address push to turbosales (`SALES_URL`, off when unset); fire-and-forget, never throws, no retry. `saleFromMail` = payload (mail amount strings → numbers, country ISO3, `addressLines` = mail address block verbatim).
+- `lib/sales.js` — postage push to turbosales (`SALES_URL`, off when unset); fire-and-forget, never throws, no retry. Sales come from intake.
 - `lib/events.js` — order events → turbosales `POST /api/events` (`SALES_URL`, off when unset), source `postpal`: `shipped` when a CM label is stored (`finishBought` letters, Paket label store; at = label `createdAt`, detail = tracking number: letters only when `tracked`, Paket `shipmentNumber`), `delivered` when the tracker first sees `statusCode` delivered (at = DHL `statusAt` verbatim, detail = tracking number; order via `trackingOrders(labels)`: label `cmOrderId` / `meta.cmOrderId`). Outbox `events-outbox.json` (storage dir): saved, then sent in the background, removed once accepted; failures retried every 5 min (`initEvents`). Never awaited by label buying; turbosales ignores re-sent events.
-- `lib/mail-archive.js` — mark handled mails read + move to archive folder.
+- `lib/mail-archive.js` — mark handled DHL mails read + move to archive folder (CM mails: intake).
 - `lib/topups.js` — top-up limits + ledger `topups.json`, shared by UI and auto top-up.
 - `lib/print-window.js` — Berlin-time print windows for CM intake.
 - `lib/print-label.js` — `printStoredLabel`: crop → media size → rotate → CUPS; `printWithSettings` uses `settings.json` printer values.
@@ -35,9 +35,8 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/country-codes.js` — country name/ISO3 → ISO3, `countryFlag(iso3)` emoji; also bundled into the frontend.
 - `lib/logger.js` — level-filtered console logger (`LOG_LEVEL`).
 - `cm-shipping.json` — CM shipping cost → letter product code, or `paket.<ISO3|EU>.<cost>` → Paket product (`.<service>` = insurance); volume-mounted.
-- `scripts/backfill-sales.js` — superseded for sales by intake `backfill.js` (don't re-send sales from here: it takes the latest ship mail, intake the first); `--address-only` still fine. All CM ship mails (`MAIL_FOLDER`, read-only) + `labels.json` postage → turbosales; latest mail per order, idempotent, `--dry-run` = stats only, `--address-only` = only address lines (no sale re-send, no postage). Run: `docker exec postpal node scripts/backfill-sales.js`. Letter postage = current `products.json` cost; Paket via `paketPostageEur` (coupon rule). Label → order: `cmOrderId` (letter top-level, Paket in `meta`), else unique name line + postcode match within 7 days after the mail (UI-bought labels; address never sent).
 - `scripts/backfill-events.js` — one-off: shipped events for every stored label with a CM order id + delivered from `tracking.json` → turbosales (`--dry` = counts). Labels without an order id counted, never matched by address. `docker exec postpal node scripts/backfill-events.js`.
-- `test/` — `npm test` (node:test) with anonymized fixtures; fake DHL client for `paket.js`; fake IMAP for `cm-intake.js` (needs canvas → skipped on the Alpine host, runs in the image: `docker run --rm postpal-test npm test`).
+- `test/` — `npm test` (node:test) with anonymized fixtures; fake DHL client for `paket.js`; `cm-intake.js` ship flow (needs canvas → skipped on the Alpine host, runs in the image: `docker run --rm postpal-test npm test`).
 
 ## Frontend (`src/`)
 - `pages/Index.tsx` — the only page: create / history / tracked / intake / settings tabs; owns recipient, product, balance, print-mode state.
@@ -52,7 +51,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `components/LabelResult.tsx` — last purchase: recipient preview, reprint/download, copy ID.
 - `components/LabelHistory.tsx` — stored labels: tracking link, download, print, refund (status + manual check button in the row), delete.
 - `components/ProductSelector.tsx` — letter product grid + DHL Paket section with optional recipient email; `hiddenProducts` hides letters and Paket (`paket:<id>[.<insurance>]`).
-- `components/IntakeView.tsx` — Intake tab: open pay links, pay-all, SOLD orders without ship mail (address textarea + confirm → manual order), recent CM + Paket orders (tracking link + DHL status pill); 30 s refresh.
+- `components/IntakeView.tsx` — Intake tab: open pay links, pay-all, recent CM + Paket orders (tracking link + DHL status pill); 30 s refresh. Manual order (lost ship mail): intake's page.
 - `components/TrackingStatus.tsx` — DHL status pill (translated `statusCode`, colour) + `statusAt`; DHL text on hover, inline with `detail`. Used by Tracked + Intake.
 - `components/TrackedView.tsx` — Tracked tab: letter/parcel quick filter (click again clears), table row per shipment (letter/parcel icon, paid date, buyer + flag, recipient, click-to-copy tracking + DHL status below it, Done; mobile: tracking wraps below); unpaid Paket shows Pay / pay-all instead of Done; 30 s refresh.
 - `components/SettingsPanel.tsx` — sender, printer/crop, product visibility, Automatik (intake) settings.
@@ -91,22 +90,20 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - Top-ups: 10 € DHL minimum, `TOPUP_MAX_EUR` per charge, `TOPUP_DAILY_MAX_EUR` per Berlin day incl. auto. Ledger entry written `pending` before the DHL call; only `rejected` frees the cap (lost response/crash still counts).
 
 ### CM intake
-- Off unless `MAIL_*` set. IMAP poll of `MAIL_FOLDER` (default `INBOX,Archive` — mail gets archived fast), server-side subject search, 7-day lookback.
-- `lib/mail-archive.js`: CM mails of `bought`/`paket` orders, handled SOLD mails (posted or covered by a seen ship mail), applied cancel mails and DHL mails of `done` carts → `\Seen` + moved to `MAIL_ARCHIVE_FOLDER` (default `Archive`, empty = read-only). Other states stay in the inbox as a to-do. CM mails archive in the same poll, DHL mails on the next. Mails before `startedAt` untouched.
-- Settings (dry run, daily cap, auto top-up, print windows) re-read at the start of every poll; a change after startup → one `⚙️` notice. LIVE without DHL creds or sender → dry run, notified once per missing set.
-- Only mail from a `cardmarket.com` domain (+ DKIM pass when the top `Authentication-Results` exists); others → `foreign`, one notice, never recorded under the order ID.
-- Dedupe by order ID only: CM sometimes sends the same ship mail twice minutes apart, and mail moves INBOX → Archive. An order is written `processing` before the DHL call (shopOrderId added once reserved); on restart those become `interrupted`.
-- Each live poll first looks up `uncertain`/`bought-unstored`/`interrupted`/`error` orders older than 60 s: found → stored + printed; 404 → `retry`; `checkoutSent` without shopOrderId → `check-manually` (never auto-retried); `unknownShopOrderId` → reprocess with the same id, 1 retry, then `failed`. Recovery prints even outside the print window.
-- Unexpected per-order errors → `error`, no retry; config errors (`cm-shipping.json`, `products.json`) fail the poll without recording.
+- Orders come from intake (`~/claude/projects/mine/intake`), which reads the CM mailbox: `POST /api/ship { orderId, buyer, parsed, soldPosted, manual }`, `parsed` = intake's parse of the ship mail (address, cost, items, amounts; same shape postpal's parser had). Recorded `received` with the mail data (`mail`, kept through every later status with `buyer` / `soldPosted` / `manual`) → 202, processed right after; a crash leaves it `received` for the next pass. Known order → 200 + its status (CM mails a ship mail twice at times; mail moves INBOX → Archive), still waiting → 202.
+- Manual order (lost ship mail; form on intake's page): intake sends the SOLD mail's data + typed address with `manual: true`. `decide` runs first (400 = fix and resend; nothing recorded), known order → 409, no print window. intake sends the sale.
+- `soldPosted` = intake posted the SOLD message (it edits it to PAID / CANCELLED); label notices then leave the item list out. SOLD / PAID / CANCELLED / foreign notices, CM mail archiving and sales are intake's.
+- Settings (dry run, daily cap, auto top-up, print windows) re-read at the start of every pass; a change after startup → one `⚙️` notice. LIVE without DHL creds or sender → dry run, notified once per missing set.
+- An order is written `processing` before the DHL call (shopOrderId added once reserved); on restart those become `interrupted`.
+- Each live pass first looks up `uncertain`/`bought-unstored`/`interrupted`/`error` orders older than 60 s: found → stored + printed; 404 → `retry`; `checkoutSent` without shopOrderId → `check-manually` (never auto-retried); `unknownShopOrderId` → reprocess with the same id, 1 retry, then `failed`. Recovery prints even outside the print window. `retry` / `queued` are processed again from the stored mail data.
+- Unexpected per-order errors → `error`, no retry; config errors (`cm-shipping.json`, `products.json`) fail the pass without recording (`⚠️ CM intake failing`, once).
 - Daily label cap counts every possibly-paid state (all with `productCode` except `dry-run`/`failed`), Berlin days. Paket orders don't count.
 - Auto top-up (`AUTO_TOPUP_EUR`, 0 = off) when balance < label price, capped by `AUTO_TOPUP_DAILY_MAX_EUR` and `TOPUP_DAILY_MAX_EUR`; unknown balance → no top-up.
-- Print window (`PRINT_WINDOW_WEEKDAY`/`_WEEKEND`, Berlin, unset = 24 h): outside it a new order → `queued` + one `⏰` notice, no buy; first poll inside the window processes `queued` like `retry`.
+- Print window (`PRINT_WINDOW_WEEKDAY`/`_WEEKEND`, Berlin, unset = 24 h): outside it a received order → `queued` + one `⏰` notice, no buy; first pass inside the window processes it. Manual orders ignore it.
 - `✅` notice adds `📦 trackId` for tracked products (`trackId || voucherId`: DHL sends trackId only for international Einschreiben), then the address block.
-- Never delete `cm-orders.json` while live — `startedAt` resets to now (safe), but dedupe history is gone. Orders/foreign pruned after 14 days.
-- CM mail pads price columns with spaces and writes `1.234,56` above 1000 €; fixtures mirror that. Discord `allowed_mentions` off: buyer text is posted verbatim.
-- SOLD mails (`Shipment N for X: SOLD` / `Bestellung N für X: Verkauf`, unpaid) → one `🟡 SOLD` message, id in `cm-orders.json` `sold` (pruned 14 d). First ship mail of that order edits it to `🟢 PAID after …` (silent; label notice still posts new, without the item list). `… has been cancelled[: reason]` / `Bestellung N für X wurde storniert[: …]` → `❌ CANCELLED`. Pass runs before the ship pass, archives handled mails (same poll); only mails after `soldSince` (first start with this feature). Skipped if the ship mail was seen first. SOLD → ship gap seen up to 8.4 days (buyers paying late, not mail delay).
-- Manual order (lost ship mail): SOLD pass keeps `sold[id].mail` (buyer, cost, items, amounts — everything but the address; older entries backfilled on the next poll). `manualOrder(id, address)`: refused if the order is known, cancelled or has no `mail`; `decide` runs first so a rejected address records nothing; then SOLD → PAID edit + `processOrder` like a ship mail (no print window, sale push dated now). Runs via `exclusive`: waits for an in-flight poll, blocks new ones. Recorded under the order ID → a late ship mail is a duplicate.
-- Sales push (`lib/sales.js`): intake sends sales from CM mails (SOLD = provisional, ship mail = confirmed); postpal sends one only for a manual order (SOLD mail + typed address = Carl saw it paid), not awaited. Letter postage (`postageEur` = `products.json` cost, kept in the order record for recovery) on `bought`; Paket postage (`paketPostageEur`: `item.price`; price 0 on `PAK02` = coupon-paid → `intake.paketCouponEur`, env `PAKET_COUPON_EUR`, default 6.09; 0 on any other product → warn, not sent) when the label is stored. Upsert by shipment ID on turbosales' side.
+- Never delete `cm-orders.json` while live: dedupe history is gone (a re-sent ship mail = second label). Orders pruned after 14 days (> intake's 7-day lookback).
+- Discord `allowed_mentions` off: buyer text is posted verbatim.
+- Postage push (`lib/sales.js`): letter postage (`postageEur` = `products.json` cost, kept in the order record for recovery) on `bought`; Paket postage (`paketPostageEur`: `item.price`; price 0 on `PAK02` = coupon-paid → `intake.paketCouponEur`, env `PAKET_COUPON_EUR`, default 6.09; 0 on any other product → warn, not sent) when the label is stored.
 - `cm-shipping.json` Paket keys are per destination (ISO3 beats `EU`) because costs collide across countries (EU Päckchen M = DE PAK10 = 11.49). Paket match wins over a letter code; unlisted cost = no label.
 
 ### Tracking

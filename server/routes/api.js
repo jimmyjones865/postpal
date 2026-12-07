@@ -11,7 +11,7 @@ import { createTopupLedger } from '../lib/topups.js';
 import { createPakClient, pakConfigFromEnv } from '../lib/dhl-private-api.js';
 import { createPaketService } from '../lib/paket.js';
 import { createPaketRouter } from './paket.js';
-import { createIntakeRouter } from './intake.js';
+import { createIntakeRouter, readCmOrders } from './intake.js';
 import { createTrackedRouter, listShipments } from './tracked.js';
 import { createTracker } from '../lib/tracking.js';
 import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
@@ -79,7 +79,27 @@ export function createApiRouter() {
       if (orderKey && s.statusAt) pushEvents([{ orderKey, kind: 'delivered', at: s.statusAt, detail: id }]);
     },
   }) : null;
-  router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, cmIntake: () => cmIntake, tracker }));
+  router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, tracker }));
+  // CM order from intake (ship mail, or manual: SOLD mail + typed address) → label path; contract in lib/cm-intake.js ship()
+  // Label state per CM order id (cm-orders.json, 14 days): intake archives a ship mail once its order is bought / paket
+  router.get('/ship', async (req, res) => {
+    try {
+      const orders = await readCmOrders(PDF_STORAGE_PATH);
+      res.json({ orders: Object.fromEntries(Object.entries(orders).map(([id, o]) => [id, o.status])) });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  router.post('/ship', async (req, res) => {
+    if (!cmIntake) return res.status(503).json({ error: 'CM intake starting' });
+    try {
+      const { code, ...body } = await cmIntake.ship(req.body);
+      res.status(code).json(body);
+    } catch (err) {
+      logger.error('[CM] Ship request failed:', err);
+      res.status(500).json({ error: err.message });
+    }
+  });
   router.use('/tracked', createTrackedRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, tracker }));
 
   // Wallet: balance operations

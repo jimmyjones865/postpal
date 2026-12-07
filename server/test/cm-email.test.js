@@ -1,44 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { matchSubject, matchNotice, parseBody, parseItem, decide, topHeader, senderProblem, itemBlock } from '../lib/cm-email.js';
+import { decide, topHeader, itemBlock } from '../lib/cm-email.js';
 import { prepareReceiver, sanitizeText, invalidChars } from '../lib/address-rules.js';
 
-const fixture = name => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
-const split = raw => {
-  const [head, ...rest] = raw.split('\n\n');
-  return { subject: head.replace(/^Subject: /, ''), text: rest.join('\n\n') };
-};
+// What intake sends in POST /api/ship: its parseBody of the ship mail
+const parsedMail = name => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
 const costTable = JSON.parse(fs.readFileSync(new URL('../cm-shipping.json', import.meta.url)));
 // Repo: ../../public; Docker image: ../public
 const products = JSON.parse(fs.readFileSync(['../../public/products.json', '../public/products.json'].map(p => new URL(p, import.meta.url)).find(fs.existsSync)));
 const limits = { costTable, products, boughtToday: 0, dailyCap: 30 };
 
-test('subject filter', () => {
-  assert.deepEqual(matchSubject('Bestellung 1315091264 für Zibi48PL: Bitte versenden'), { orderId: '1315091264', buyer: 'Zibi48PL' });
-  assert.deepEqual(matchSubject('Shipment 1315022111 for Schmatan: Please ship'), { orderId: '1315022111', buyer: 'Schmatan' });
-  assert.equal(matchSubject('Bestellung 1315091264 für Zibi48PL: Bezahlt'), null);
-  assert.equal(matchSubject('Re: Shipment 1315022111 for Schmatan: Please ship'), null);
-  assert.equal(matchSubject(undefined), null);
-});
-
-test('EN email → domestic Standardbrief', () => {
-  const { subject, text } = split(fixture('cm-en.txt'));
-  const body = parseBody(text.replace(/\n/g, '\r\n'));
-  assert.deepEqual(body, {
-    orderId: '1300000001',
-    addressLines: ['Renée Strauß', 'Brühlstraße 12', '67069 Ludwigshafen', 'Germany'],
-    costEur: '1.25',
-    items: [{
-      raw: 'Academy Manufactor (V.1) (Secret Lair Drop Series) - R - English...',
-      qty: 1, name: 'Academy Manufactor (V.1)', set: 'Secret Lair Drop Series', rarity: 'R', lang: 'English', price: '9,95'
-    }],
-    itemCount: 1,
-    totalEur: '11,20',
-    commissionEur: '0,50',
-    netEur: '10,70'
-  });
-  const d = decide({ subjectOrderId: matchSubject(subject).orderId, ...body }, limits);
+test('EN order → domestic Standardbrief', () => {
+  const body = parsedMail('cm-en');
+  const d = decide({ subjectOrderId: '1300000001', ...body }, limits);
   assert.equal(d.ok, true, d.reason);
   assert.equal(d.product.code, '1');
   assert.equal(d.priceCents, 95);
@@ -46,17 +21,9 @@ test('EN email → domestic Standardbrief', () => {
   assert.equal(d.receiver.name, 'Renée Strauß');
 });
 
-test('DE email → international, Polish letters sanitized', () => {
-  const { subject, text } = split(fixture('cm-de.txt'));
-  const body = parseBody(text);
-  assert.equal(body.costEur, '1.55');
-  assert.equal(body.itemCount, 4);
-  assert.deepEqual(body.items, [{
-    raw: 'Tekuthal, Inquiry Dominus (Commander: Edge of Eternities) - M - ...',
-    qty: 4, name: 'Tekuthal, Inquiry Dominus', set: 'Commander: Edge of Eternities', rarity: 'M', lang: null, price: '1,72'
-  }]);
-  assert.deepEqual([body.totalEur, body.commissionEur, body.netEur], ['8,43', '0,36', '8,07']);
-  const d = decide({ subjectOrderId: matchSubject(subject).orderId, ...body }, limits);
+test('DE order → international, Polish letters sanitized', () => {
+  const body = parsedMail('cm-de');
+  const d = decide({ subjectOrderId: body.orderId, ...body }, limits);
   assert.equal(d.ok, true, d.reason);
   assert.equal(d.product.code, '10001');
   assert.equal(d.receiver.country, 'POL');
@@ -66,40 +33,9 @@ test('DE email → international, Polish letters sanitized', () => {
   assert.equal(receiver.city, 'Myszków');
 });
 
-test('CM-truncated item lines: lost parts null, cut set keeps its prefix', () => {
-  const body = parseBody(split(fixture('cm-en-truncated.txt')).text);
-  assert.deepEqual(body.items.map(({ raw, price, ...i }) => i), [
-    { qty: 1, name: 'The Ur-Dragon', set: 'Secret Lair x Magic: The Gathering | Dungeons & D', rarity: null, lang: null },
-    { qty: 2, name: 'Lightning Bolt', set: 'Magic 2010', rarity: 'C', lang: 'English' },
-    { qty: 1, name: 'Sol Ring', set: "Commander Legends: Battle for Baldur's Gate", rarity: 'U', lang: null },
-    { qty: 1, name: 'Atraxa, Grand Unifier', set: 'Phyrexia: All Will Be One', rarity: 'M', lang: 'Japanese' },
-    { qty: 3, name: 'Emrakul, the Promised End (V.2)', set: 'Eldritch Moon: Promo Packs', rarity: null, lang: null },
-    { qty: 1, name: 'Grim Lavamancer, the Very Long Promotional Name That Never Ends', set: null, rarity: null, lang: null }
-  ]);
-  assert.equal(body.items[0].raw, 'The Ur-Dragon (Secret Lair x Magic: The Gathering | Dungeons & D...');
-  assert.deepEqual(body.items.map(i => i.price), ['42,00', '0,80', '1,50', '24,90', '3,00', '0,50']);
-  assert.deepEqual([body.itemCount, body.totalEur, body.commissionEur, body.netEur, body.costEur], [9, '84,69', '4,00', '80,69', '5.19']);
-});
-
-test('parseItem: uncut line, trailing segments, no set', () => {
-  assert.deepEqual(parseItem('Opt (Dominaria) - C - German - EX - Foil'), { name: 'Opt', set: 'Dominaria', rarity: 'C', lang: 'German' });
-  assert.deepEqual(parseItem('Opt (Dominaria) - C - Germ...'), { name: 'Opt', set: 'Dominaria', rarity: 'C', lang: null });
-  assert.deepEqual(parseItem('Opt (Dominaria) - C - German - E...'), { name: 'Opt', set: 'Dominaria', rarity: 'C', lang: 'German' });
-  assert.deepEqual(parseItem('Mystery Booster'), { name: 'Mystery Booster', set: null, rarity: null, lang: null });
-});
-
-test('real mails pad the cost column with spaces', () => {
-  const { text } = split(fixture('cm-en.txt'));
-  const padded = text.replace('Shipping 1,25 EUR', 'Shipping' + ' '.repeat(66) + '1,25 EUR');
-  assert.equal(parseBody(padded).costEur, '1.25');
-  const big = parseBody('2x Box (Set) - English              650,00 EUR\nTotal                1.314,18 EUR');
-  assert.deepEqual([big.items[0].price, big.totalEur], ['650,00', '1.314,18']);
-});
-
 test('no-buy rules', () => {
-  const { subject, text } = split(fixture('cm-en.txt'));
-  const body = parseBody(text);
-  const id = matchSubject(subject).orderId;
+  const body = parsedMail('cm-en');
+  const id = body.orderId;
   const reason = (b, l = limits) => decide({ subjectOrderId: id, ...body, ...b }, l).reason;
   assert.match(reason({ costEur: '9.99' }), /unknown shipping cost 9,99 EUR/);
   assert.match(reason({ orderId: '1' }), /≠/);
@@ -111,9 +47,8 @@ test('no-buy rules', () => {
 });
 
 test('Paket costs: per destination, insurance suffix, no cap', () => {
-  const { subject, text } = split(fixture('cm-en.txt'));
-  const body = parseBody(text);
-  const id = matchSubject(subject).orderId;
+  const body = parsedMail('cm-en');
+  const id = body.orderId;
   const d = (b, l = limits) => decide({ subjectOrderId: id, ...body, ...b }, l);
   assert.deepEqual(d({ costEur: '7.19' }).paket, { productId: 'PAK02', insurance: null });
   assert.deepEqual(d({ costEur: '15.68' }).paket, { productId: 'PAK05', insurance: 'VERSI' });
@@ -133,9 +68,8 @@ test('Paket costs: per destination, insurance suffix, no cap', () => {
 });
 
 test('decide: no letter to Packstation / Postfiliale', () => {
-  const { subject, text } = split(fixture('cm-en.txt'));
-  const body = parseBody(text);
-  const id = matchSubject(subject).orderId;
+  const body = parsedMail('cm-en');
+  const id = body.orderId;
   const d = lines => decide({ subjectOrderId: id, ...body, costEur: '1.25', addressLines: lines }, limits);
   assert.match(d(['Erika Muster', '12345678', 'Packstation 123', '53113 Bonn', 'Germany']).reason, /letter to Packstation/);
   assert.match(d(['Erika Muster', 'Postfiliale 502', '53113 Bonn', 'Germany']).reason, /letter to Packstation\/Postfiliale/);
@@ -191,19 +125,6 @@ test('sanitize', () => {
   assert.deepEqual(invalidChars('東京'), ['東', '京']);
 });
 
-test('sender: cardmarket.com domain, DKIM when Authentication-Results present', () => {
-  const ar = 'mail.example.cc; dkim=pass header.d=cardmarket.com header.s=x header.b=y; dkim=pass header.d=amazonses.com; dmarc=pass header.from=cardmarket.com';
-  assert.equal(senderProblem('noreply@cardmarket.com', ar), null);
-  assert.equal(senderProblem('orders@mail.cardmarket.com', null), null);
-  assert.equal(senderProblem('NoReply@CardMarket.com', null), null);
-  assert.match(senderProblem('noreply@cardmarket.com.evil.org', null), /not cardmarket/);
-  assert.match(senderProblem('noreply@evilcardmarket.com', null), /not cardmarket/);
-  assert.match(senderProblem(undefined, null), /not cardmarket/);
-  assert.match(senderProblem('noreply@cardmarket.com', 'mx; dkim=fail header.d=cardmarket.com; spf=pass'), /DKIM/);
-  assert.match(senderProblem('noreply@cardmarket.com', 'mx; dkim=pass header.d=cardmarket.com.evil.org'), /DKIM/);
-  assert.match(senderProblem('noreply@cardmarket.com', 'mx; dkim=fail header.d=cardmarket.com; dkim=pass header.d=amazonses.com'), /DKIM/);
-});
-
 test('topHeader takes the first (receiving server) instance, unfolded', () => {
   const raw = Buffer.from('Authentication-Results: mx;\r\n\tdkim=pass header.d=cardmarket.com\r\nAuthentication-Results: forged; dkim=pass\r\n\r\n');
   assert.equal(topHeader(raw, 'authentication-results'), 'mx; dkim=pass header.d=cardmarket.com');
@@ -228,16 +149,4 @@ test('item block sorts by line value desc', () => {
     { qty: 1, name: 'C', price: '1.234,56' }
   ]);
   assert.match(block, /^\n```\n1× C 1\.234,56\n3× B 1,00\n1× A 2,00\n```$/);
-});
-
-test('matchNotice: SOLD / Verkauf / cancelled subjects, ship mails not', () => {
-  assert.deepEqual(matchNotice('Shipment 1315608725 for NecronImmortal: SOLD'), { kind: 'sold', orderId: '1315608725', buyer: 'NecronImmortal', reason: null });
-  assert.deepEqual(matchNotice('Bestellung 1315375072 für itnowski: Verkauf'), { kind: 'sold', orderId: '1315375072', buyer: 'itnowski', reason: null });
-  assert.deepEqual(matchNotice('Shipment 1312967350 for thestigPT has been cancelled: Payment deadline expired.'),
-    { kind: 'cancelled', orderId: '1312967350', buyer: 'thestigPT', reason: 'Payment deadline expired' });
-  assert.deepEqual(matchNotice('Bestellung 1312967350 für thestigPT wurde storniert'),
-    { kind: 'cancelled', orderId: '1312967350', buyer: 'thestigPT', reason: null });
-  assert.equal(matchNotice('Bestellung 1312967350 für thestigPT wurde storniert: Zahlungsfrist abgelaufen.').reason, 'Zahlungsfrist abgelaufen');
-  assert.equal(matchNotice('Shipment 1315608725 for NecronImmortal: Please ship'), null);
-  assert.equal(matchNotice('Bestellung 1315588976 bei mitternachtgoblin: Zahlungseingang'), null);
 });
