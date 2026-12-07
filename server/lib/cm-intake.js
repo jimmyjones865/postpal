@@ -194,8 +194,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   }
 
   /** parsed: parseBody result + subjectOrderId, from a ship mail or a SOLD mail + typed address. */
-  async function processOrder(subjectOrderId, buyer, parsed, { costTable, products }, mailDate) {
-    pushMailSale(subjectOrderId, buyer, parsed, mailDate);
+  async function processOrder(subjectOrderId, buyer, parsed, { costTable, products }) {
     const n = parsed.itemCount ?? '?';
     const decision = decide(parsed, { costTable, products, boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
     const plzWarning = decision.ok ? await plzCityWarning(decision.receiver) : null;
@@ -549,7 +548,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
             logger.info(`[CM] Processing order ${orderId} (${folder})`);
             try {
               const mail = await simpleParser(msg.source);
-              await processOrder(orderId, buyer, { subjectOrderId: orderId, ...parseBody(mail.text) }, tables, mail.date);
+              await processOrder(orderId, buyer, { subjectOrderId: orderId, ...parseBody(mail.text) }, tables);
             } catch (err) {
               await orderFailed(orderId, buyer, err);
             }
@@ -634,7 +633,9 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       logger.info(`[CM] Manual order ${orderId}`);
       await markPaid(orderId, Date.now());
       try {
-        await processOrder(orderId, buyer, parsed, tables, new Date());
+        // intake sends sales from mails; a typed-in address means Carl saw it paid with no ship mail
+        pushMailSale(orderId, buyer, parsed, new Date());
+        await processOrder(orderId, buyer, parsed, tables);
       } catch (err) {
         await orderFailed(orderId, buyer, err);
       }

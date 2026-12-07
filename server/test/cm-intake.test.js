@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { parseBody } from '../lib/cm-email.js';
 
 // cm-intake → print-label → pdfjs needs canvas, which doesn't build on the Alpine host
@@ -52,14 +53,24 @@ test('SOLD body: everything but the address', () => {
   assert.deepEqual([p.totalEur, p.commissionEur, p.netEur], ['8,43', '0,36', '8,07']);
 });
 
-test('manual order from SOLD mail; late ship mail is a duplicate', { skip: NO_CANVAS }, async () => {
+test('manual order from SOLD mail (sale sent to turbosales); late ship mail is a duplicate; ship mails send no sale (intake does)', { skip: NO_CANVAS }, async () => {
   const { startCmIntake, stopCmIntake } = await import('../lib/cm-intake.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-intake-'));
   const past = new Date(Date.now() - 86_400_000).toISOString();
   fs.writeFileSync(path.join(dir, 'cm-orders.json'), JSON.stringify({ startedAt: past, soldSince: past, orders: {} }));
   Object.assign(process.env, { MAIL_SERVER: 'fake', MAIL_USERNAME: 'u', MAIL_PASSWORD: 'p', MAIL_ARCHIVE_FOLDER: '', MAIL_FOLDER: 'INBOX', STATIC_PATH: publicDir });
   delete process.env.DISCORD_WEBHOOK_URL;
-  delete process.env.SALES_URL;
+  const posted = [];
+  const sales = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', c => (b += c)).on('end', () => {
+      posted.push([req.url, JSON.parse(b).shipmentId]);
+      res.end('{}');
+    });
+  }).listen(0);
+  await new Promise(r => sales.once('listening', r));
+  process.env.SALES_URL = `http://127.0.0.1:${sales.address().port}`;
+  const settle = () => new Promise(r => setTimeout(r, 100));
   const intakeSettings = { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0, printWindowWeekday: '', printWindowWeekend: '' };
   const settings = { get: () => ({ intake: intakeSettings, senderAddress: {}, printerConfig: {} }) };
   const mails = [mail(1, 'cm-sold-en.txt')];
@@ -79,7 +90,15 @@ test('manual order from SOLD mail; late ship mail is a duplicate', { skip: NO_CA
     mails.push(mail(2, 'cm-de.txt'));
     await intake.pollNow();
     assert.deepEqual(state().orders['1300000002'], first, 'late ship mail not processed again');
+
+    mails.push(mail(3, 'cm-en.txt'));
+    await intake.pollNow();
+    assert.ok(state().orders['1300000001'], 'ship mail processed');
+    await settle();
+    assert.deepEqual(posted.filter(([u]) => u === '/api/sales'), [['/api/sales', '1300000002']]);
   } finally {
+    sales.close();
+    delete process.env.SALES_URL;
     await stopCmIntake();
     fs.rmSync(dir, { recursive: true, force: true });
   }
