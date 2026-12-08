@@ -17,6 +17,7 @@ import { createTracker } from '../lib/tracking.js';
 import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
 import { printWithSettings } from '../lib/print-label.js';
+import { loadTables, estimatePostage } from '../lib/postage.js';
 
 /**
  * Creates the main API router with all sub-routes.
@@ -67,6 +68,13 @@ export function createApiRouter() {
   router.use('/labels', createLabelsRouter(storage, dhlClient, getCredentials, print));
 
   router.use('/paket', createPaketRouter(paket));
+  // turbosales: { orders: [{ feeCents, date, country }] } → { estimates: [{ cents, product } | null] }, same order
+  router.post('/postage/estimate', async (req, res) => {
+    const orders = req.body?.orders;
+    if (!Array.isArray(orders) || orders.length > 500) return res.status(400).json({ error: 'orders: array of at most 500' });
+    const tables = await loadTables();
+    res.json({ estimates: orders.map(o => estimatePostage(o ?? {}, tables)) });
+  });
   let cmIntake;
   // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
   initEvents(PDF_STORAGE_PATH);

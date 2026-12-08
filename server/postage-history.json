@@ -1,0 +1,15 @@
+{
+  "_": "CM fee periods before cm-shipping.json's: fee charged (cents) → [label cost (cents), product], by Berlin day. From currentFrom on, cm-shipping.json + products.json decide (lib/postage.js). On a DHL price change: copy the current mapping here as a period first, then edit cm-shipping.json / products.json and move currentFrom.",
+  "currentFrom": "2025-01-01",
+  "periods": [
+    {
+      "from": "2022-01-01",
+      "rates": {
+        "115": [85, "Standardbrief"],
+        "130": [100, "Kompaktbrief"],
+        "140": [110, "Standardbrief Int."],
+        "1549": [1449, "DHL Paket 2 kg Int."]
+      }
+    }
+  ]
+}

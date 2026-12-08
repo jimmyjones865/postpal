@@ -18,6 +18,7 @@ import { archiveFolderFromEnv } from './mail-archive.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
 import { parseWindow, printWindowState, showWindow } from './print-window.js';
 import { pakProductName } from './paket.js';
+import { loadTables } from './postage.js';
 
 // Dedupe needs entries back to the 7-day lookback (IMAP SINCE is day-granular); 14 leaves margin
 const KEEP_MS = 14 * 86_400_000;
@@ -87,8 +88,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   if (!mailOn) logger.info('[CM] MAIL_SERVER/MAIL_USERNAME/MAIL_PASSWORD not set, no DHL paid-mail polling');
 
   const statePath = path.join(storagePath, 'cm-orders.json');
-  const costTablePath = process.env.CM_SHIPPING_PATH || new URL('../cm-shipping.json', import.meta.url).pathname;
-  const productsPath = path.join(process.env.STATIC_PATH || new URL('../public', import.meta.url).pathname, 'products.json');
   let state;
   let running = false;
   let again = false;
@@ -363,11 +362,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       }
     }
   }
-
-  const loadTables = async () => ({
-    costTable: JSON.parse(await fs.readFile(costTablePath, 'utf8')),
-    products: JSON.parse(await fs.readFile(productsPath, 'utf8'))
-  });
 
   /** Unexpected per-order error: recorded so one broken order can't block every later one, never retried. */
   async function orderFailed(orderId, buyer, err) {
