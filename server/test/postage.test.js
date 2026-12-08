@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { estimatePostage } from '../lib/postage.js';
 
 const tables = {
   costTable: JSON.parse(readFileSync(new URL('../cm-shipping.json', import.meta.url))),
-  products: JSON.parse(readFileSync(new URL('../../public/products.json', import.meta.url))),
+  // repo: public/ beside server/; image: server/ is the app root, public/ inside it
+  products: JSON.parse(readFileSync(['../../public/products.json', '../public/products.json'].map(u => new URL(u, import.meta.url)).find(existsSync))),
   history: JSON.parse(readFileSync(new URL('../postage-history.json', import.meta.url)))
 };
 const est = (feeCents, date, country = 'DEU') => estimatePostage({ feeCents, date, country }, tables);
