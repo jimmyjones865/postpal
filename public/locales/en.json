@@ -202,5 +202,10 @@
   "trackingStatus.transit": "In transit",
   "trackingStatus.delivered": "Delivered",
   "trackingStatus.failure": "Problem",
-  "trackingStatus.unknown": "Unknown"
+  "trackingStatus.unknown": "Unknown",
+  "intake.fixAddress": "Fix address",
+  "intake.fixAddressHint": "One line per address line, as on the label. Same checks as the mail; the order keeps its CM link.",
+  "intake.fixAddressSend": "Check and send",
+  "intake.fixAddressDone": "Address accepted, order processed again",
+  "intake.fixAddressFailed": "Still not accepted"
 }

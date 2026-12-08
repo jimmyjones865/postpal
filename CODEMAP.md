@@ -4,7 +4,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 
 ## Server (`server/`)
 - `index.js` — Express app: JSON body, `/api` router, static frontend, SPA fallback, graceful shutdown.
-- `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, config, `GET/PATCH /settings`, parse-address; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status } }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders).
+- `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, config, `GET/PATCH /settings`, parse-address; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status } }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders), `POST /ship/:orderId/address` (`cmIntake.fixAddress`).
 - `routes/labels.js` — list, `GET /:id/pdf` (`?print=1` → cropped), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), purchase (→ `lib/purchase.js`), recover by shopOrderId.
 - `routes/wallet.js` — `POST /wallet/balance` (forces token refresh), `POST /wallet/charge` (Portokasse top-up via `lib/topups.js`).
 - `routes/paket.js` — `/api/paket`: products by country (`ALL` = DE+EU union for the hide list), orders (GET/POST manual), cart-id fallback, `GET /pay/:id`, `GET /pay-all` (303 to DHL or small Nord HTML page).
@@ -51,7 +51,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `components/LabelResult.tsx` — last purchase: recipient preview, reprint/download, copy ID.
 - `components/LabelHistory.tsx` — stored labels: tracking link, download, print, refund (status + manual check button in the row), delete.
 - `components/ProductSelector.tsx` — letter product grid + DHL Paket section with optional recipient email; `hiddenProducts` hides letters and Paket (`paket:<id>[.<insurance>]`).
-- `components/IntakeView.tsx` — Intake tab: open pay links, pay-all, recent CM + Paket orders (tracking link + DHL status pill); 30 s refresh. Manual order (lost ship mail): intake's page.
+- `components/IntakeView.tsx` — Intake tab: open pay links, pay-all, recent CM + Paket orders (tracking link + DHL status pill); skipped CM order with mail data (`fixable`) → Fix address textarea (400 reason inline); 30 s refresh. Manual order (lost ship mail): intake's page.
 - `components/TrackingStatus.tsx` — DHL status pill (translated `statusCode`, colour) + `statusAt`; DHL text on hover, inline with `detail`. Used by Tracked + Intake.
 - `components/TrackedView.tsx` — Tracked tab: letter/parcel quick filter (click again clears), table row per shipment (letter/parcel icon, paid date, buyer + flag, recipient, click-to-copy tracking + DHL status below it, Done; mobile: tracking wraps below); unpaid Paket shows Pay / pay-all instead of Done; 30 s refresh.
 - `components/SettingsPanel.tsx` — sender, printer/crop, product visibility, Automatik (intake) settings.
@@ -92,6 +92,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 ### CM intake
 - Orders come from intake (`~/claude/projects/mine/intake`), which reads the CM mailbox: `POST /api/ship { orderId, buyer, parsed, soldPosted, manual }`, `parsed` = intake's parse of the ship mail (address, cost, items, amounts; same shape postpal's parser had). Recorded `received` with the mail data (`mail`, kept through every later status with `buyer` / `soldPosted` / `manual`) → 202, processed right after; a crash leaves it `received` for the next pass. Known order → 200 + its status (CM mails a ship mail twice at times; mail moves INBOX → Archive), still waiting → 202.
 - Manual order (lost ship mail; form on intake's page): intake sends the SOLD mail's data + typed address with `manual: true`. `decide` runs first (400 = fix and resend; nothing recorded), known order → 409, no print window. intake sends the sale.
+- Fix address (skipped CM order, Intake tab): `{ addressLines }` (2–8 lines) replaces `mail.addressLines`; `decide` first (400 = still bad, nothing changed), only `skipped` with mail data (else 409, unknown 404); then `received` + `manual` (no print window) → normal path with the CM id: Paket tracking mail to CM, shipped event + postage to turbosales. turbosales keeps the buyer's address.
 - `soldPosted` = intake posted the SOLD message (it edits it to PAID / CANCELLED); label notices then leave the item list out. SOLD / PAID / CANCELLED / foreign notices, CM mail archiving and sales are intake's.
 - Settings (dry run, daily cap, auto top-up, print windows) re-read at the start of every pass; a change after startup → one `⚙️` notice. LIVE without DHL creds or sender → dry run, notified once per missing set.
 - An order is written `processing` before the DHL call (shopOrderId added once reserved); on restart those become `interrupted`.

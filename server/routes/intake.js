@@ -44,6 +44,7 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
         id, source: 'cm', at: o.at, status: o.status, buyer: o.buyer, summary: o.summary,
         productName: o.productName, recipientAddress: o.recipientAddress, items: itemLines(o.itemList),
         note: o.reason || o.error,
+        fixable: o.status === 'skipped' && Boolean(o.mail) || undefined,
         tracking: trackId ? [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }] : [],
         ...(o.status === 'paket' && paketById.has(id) ? fromPaket(paketById.get(id)) : {}),
       };

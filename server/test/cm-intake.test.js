@@ -68,3 +68,41 @@ test('ship: manual checked first, received → processed, duplicates; print wind
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('fixAddress: skipped order → edited address checked, then processed with its CM id', { skip: NO_CANVAS }, async () => {
+  const { startCmIntake, stopCmIntake } = await import('../lib/cm-intake.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-intake-'));
+  for (const k of ['MAIL_SERVER', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'DISCORD_WEBHOOK_URL', 'SALES_URL']) delete process.env[k];
+  process.env.STATIC_PATH = publicDir;
+  const intakeSettings = { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0, printWindowWeekday: '', printWindowWeekend: '' };
+  const settings = { get: () => ({ intake: intakeSettings, senderAddress: {}, printerConfig: {} }) };
+  const intake = startCmIntake({ settings, storagePath: dir, getCredentials: () => ({}) });
+  const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'cm-orders.json'), 'utf8'));
+  const mail = parsedMail('cm-en');
+  const id = mail.orderId;
+  try {
+    assert.equal((await intake.ship({ orderId: id, buyer: 'b', parsed: { ...mail, addressLines: ['Renée Strauß', 'Brühlstraße', '67069 Ludwigshafen', 'Germany'] } })).code, 202);
+    await intake.pollNow();
+    const skipped = state().orders[id];
+    assert.equal(skipped.status, 'skipped');
+
+    assert.equal((await intake.fixAddress({ orderId: '999', addressLines: mail.addressLines })).code, 404);
+    assert.equal((await intake.fixAddress({ orderId: id, addressLines: 'x' })).code, 400);
+    const bad = await intake.fixAddress({ orderId: id, addressLines: ['Renée Strauß', 'Brühlstraße', '67069 Ludwigshafen', 'Germany'] });
+    assert.equal(bad.code, 400);
+    assert.match(bad.error, /house number/);
+    assert.deepEqual(state().orders[id], skipped, 'rejected fix changes nothing');
+
+    assert.deepEqual(await intake.fixAddress({ orderId: id, addressLines: [...mail.addressLines, ' '] }), { code: 202, status: 'received' });
+    await intake.pollNow();
+    const fixed = state().orders[id];
+    assert.equal(fixed.status, 'dry-run');
+    assert.equal(fixed.recipientAddress, mail.addressLines.join('\n'));
+    assert.deepEqual(fixed.mail.addressLines, mail.addressLines);
+    assert.equal(fixed.mail.orderId, id);
+    assert.equal((await intake.fixAddress({ orderId: id, addressLines: mail.addressLines })).code, 409);
+  } finally {
+    await stopCmIntake();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

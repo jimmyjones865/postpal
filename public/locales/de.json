@@ -202,5 +202,10 @@
   "trackingStatus.transit": "Unterwegs",
   "trackingStatus.delivered": "Zugestellt",
   "trackingStatus.failure": "Problem",
-  "trackingStatus.unknown": "Unbekannt"
+  "trackingStatus.unknown": "Unbekannt",
+  "intake.fixAddress": "Adresse korrigieren",
+  "intake.fixAddressHint": "Eine Zeile pro Adresszeile, wie auf dem Label. Gleiche Prüfung wie bei der Mail; die Bestellung bleibt mit CM verknüpft.",
+  "intake.fixAddressSend": "Prüfen und senden",
+  "intake.fixAddressDone": "Adresse angenommen, Bestellung läuft erneut",
+  "intake.fixAddressFailed": "Weiterhin nicht angenommen"
 }

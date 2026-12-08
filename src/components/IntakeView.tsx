@@ -3,7 +3,8 @@ import { CreditCard, ExternalLink, Inbox, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { IntakeOrder, getIntake, submitPaketCart } from '@/services/labelService';
+import { Textarea } from '@/components/ui/textarea';
+import { IntakeOrder, fixAddress, getIntake, submitPaketCart } from '@/services/labelService';
 import { useTranslation } from '@/hooks/useTranslation';
 import { cn } from '@/lib/utils';
 import { TrackingStatus } from '@/components/TrackingStatus';
@@ -33,6 +34,39 @@ function OrderDetails({ order }: { order: IntakeOrder }) {
     <div className="mt-2 grid gap-2 sm:grid-cols-2 text-xs font-mono text-muted-foreground">
       {order.recipientAddress && <pre className="whitespace-pre-wrap">{order.recipientAddress}</pre>}
       {order.items.length > 0 && <pre className="whitespace-pre-wrap">{order.items.join('\n')}</pre>}
+    </div>
+  );
+}
+
+/** Skipped CM order: edit the address, server re-runs the mail checks; 400 reason shown inline. */
+function FixAddress({ order, onDone }: { order: IntakeOrder; onDone: () => void }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(order.recipientAddress || '');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      await fixAddress(order.id, text.split('\n'));
+      setProblem(null);
+      toast.success(t('intake.fixAddressDone'), { description: `CM ${order.id}` });
+      onDone();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 space-y-2 max-w-md">
+      <div className="text-xs font-medium">{t('intake.fixAddress')}</div>
+      <p className="text-xs text-muted-foreground">{t('intake.fixAddressHint')}</p>
+      <Textarea value={text} onChange={e => setText(e.target.value)} rows={6} className="font-mono text-xs"
+        onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !busy) send(); }} />
+      {problem && <p className="text-xs text-destructive">{t('intake.fixAddressFailed')}: {problem}</p>}
+      <Button size="sm" onClick={send} disabled={busy || !text.trim()}>{t('intake.fixAddressSend')}</Button>
     </div>
   );
 }
@@ -180,6 +214,7 @@ export function IntakeView() {
               </div>
               <div className="sm:pl-[6.75rem]">
                 <OrderDetails order={o} />
+                {o.fixable && <FixAddress order={o} onDone={load} />}
               </div>
             </details>
           ))}

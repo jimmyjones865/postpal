@@ -46,6 +46,7 @@ export function stopCmIntake() {
 
 /** → { ship, pollNow }. Without MAIL_* no DHL paid-mail polling; orders from intake still work. */
 export function startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath, paket, createImap = opts => new ImapFlow(opts) }) {
+  stopping = false;
   const cfg = {
     host: process.env.MAIL_SERVER,
     port: envNum('MAIL_PORT', 993),
@@ -538,6 +539,32 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     return r;
   }
 
+  /**
+   * Skipped order (address rule) → edited address lines, checked by decide first (400 = still bad, nothing changed), then processed
+   * as a manual order: no print window, CM order id kept (Paket tracking mail to CM, shipped event + postage to turbosales).
+   */
+  async function fixAddress({ orderId, addressLines } = {}) {
+    if (!Array.isArray(addressLines) || addressLines.length < 2 || addressLines.length > 8
+      || addressLines.some(l => typeof l !== 'string' || l.length > 100)) return { code: 400, error: 'addressLines = 2–8 lines' };
+    const lines = addressLines.map(l => l.trim()).filter(Boolean);
+    await ready;
+    if (!state || stopping) return { code: 503, error: 'CM intake not running' };
+    const r = await exclusive(async () => {
+      const known = state.orders[orderId];
+      if (!known) return { code: 404, error: 'unknown order' };
+      if (known.status !== 'skipped' || !known.mail) return { code: 409, error: `not fixable (${known.status})` };
+      await refreshSettings();
+      const mail = { ...known.mail, addressLines: lines };
+      const check = decide({ subjectOrderId: orderId, ...mail }, { ...await loadTables(), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+      if (!check.ok) return { code: 400, error: check.reason };
+      await record(orderId, 'received', { mail, manual: true });
+      logger.info(`[CM] Address fixed for order ${orderId}`);
+      return { code: 202, status: 'received' };
+    });
+    if (r.status === 'received') poll({ mail: false });
+    return r;
+  }
+
   const ready = loadState()
     .then(() => {
       logger.info(`[CM] Intake on (orders from intake), pass every ${cfg.pollMs / 1000}s${mailOn ? `, DHL mails in ${cfg.folders.join(' + ')}` : ''}`);
@@ -550,5 +577,5 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     });
 
   // pollNow: tests
-  return { ship, pollNow: () => poll() };
+  return { ship, fixAddress, pollNow: () => poll() };
 }

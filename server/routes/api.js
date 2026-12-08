@@ -100,6 +100,17 @@ export function createApiRouter() {
       res.status(500).json({ error: err.message });
     }
   });
+  // Skipped CM order → edited address → label path again (Intake tab)
+  router.post('/ship/:orderId/address', async (req, res) => {
+    if (!cmIntake) return res.status(503).json({ error: 'CM intake starting' });
+    try {
+      const { code, ...body } = await cmIntake.fixAddress({ orderId: req.params.orderId, addressLines: req.body?.addressLines });
+      res.status(code).json(body);
+    } catch (err) {
+      logger.error('[CM] Address fix failed:', err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
   router.use('/tracked', createTrackedRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, tracker }));
 
   // Wallet: balance operations

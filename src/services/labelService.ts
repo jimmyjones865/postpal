@@ -210,10 +210,16 @@ export interface IntakeOrder {
   recipientAddress?: string;
   items: string[];
   note?: string;
+  /** Skipped CM order whose address can be edited and sent through again */
+  fixable?: boolean;
   tracking: TrackingRef[];
   payUrl?: string;
   price?: number | null;
   carts?: number;
+}
+
+export async function fixAddress(orderId: string, addressLines: string[]): Promise<{ status: string }> {
+  return json(await post(`/ship/${encodeURIComponent(orderId)}/address`, { addressLines }));
 }
 
 export async function getIntake(): Promise<{ dryRun: boolean; orders: IntakeOrder[] }> {
