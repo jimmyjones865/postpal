@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { pushPostage, paketPostageEur } from '../lib/sales.js';
+import { pushPostage, pushAddress, paketPostageEur } from '../lib/sales.js';
 
 test('pushPostage: posts to SALES_URL, off when unset, nothing without a price, never throws when down', async () => {
   const got = [];
@@ -18,7 +18,12 @@ test('pushPostage: posts to SALES_URL, off when unset, nothing without a price, 
     process.env.SALES_URL = `http://127.0.0.1:${server.address().port}`;
     await pushPostage('1', 1.8, 'Standardbrief');
     await pushPostage('1', null, 'x');
-    assert.deepEqual(got, [{ url: '/api/sales/1/postage', body: { postageEur: 1.8, product: 'Standardbrief' } }]);
+    await pushAddress('1', ['A', 'B']);
+    await pushAddress('1', []);
+    assert.deepEqual(got, [
+      { url: '/api/sales/1/postage', body: { postageEur: 1.8, product: 'Standardbrief' } },
+      { url: '/api/sales/1/address', body: { addressLines: ['A', 'B'] } }
+    ]);
   } finally {
     await new Promise(r => server.close(r));
   }

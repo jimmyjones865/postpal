@@ -1,4 +1,4 @@
-// Postage → turbosales (SALES_URL). Fire-and-forget: never throws, no retry. Sales themselves come from intake.
+// Postage + fixed addresses → turbosales (SALES_URL). Fire-and-forget: never throws, no retry. Sales themselves come from intake.
 
 import { logger } from './logger.js';
 
@@ -24,6 +24,12 @@ async function post(urlPath, body) {
 export function pushPostage(shipmentId, postageEur, product) {
   if (!shipmentId || typeof postageEur !== 'number') return Promise.resolve(false);
   return post(`/api/sales/${encodeURIComponent(shipmentId)}/postage`, { postageEur, product: product || null });
+}
+
+/** Address fixed in the Intake tab → turbosales holds what the label shows. A lost push: edit pencil there. */
+export function pushAddress(shipmentId, addressLines) {
+  if (!shipmentId || !addressLines?.length) return Promise.resolve(false);
+  return post(`/api/sales/${encodeURIComponent(shipmentId)}/address`, { addressLines });
 }
 
 /** Paket label → real postage. DHL bills a coupon-paid PAK02 as 0: cost = coupon price. null = 0 on another product (don't send). */

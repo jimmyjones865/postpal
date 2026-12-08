@@ -11,7 +11,7 @@ import { envNum, berlinDay } from './config.js';
 import { buyLabel, recoverLabel } from './purchase.js';
 import { printWithSettings } from './print-label.js';
 import { notify } from './discord.js';
-import { pushPostage } from './sales.js';
+import { pushPostage, pushAddress } from './sales.js';
 import { pushEvents } from './events.js';
 import { plzCityWarning } from './plz-check.js';
 import { archiveFolderFromEnv } from './mail-archive.js';
@@ -559,6 +559,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       if (!check.ok) return { code: 400, error: check.reason };
       await record(orderId, 'received', { mail, manual: true });
       logger.info(`[CM] Address fixed for order ${orderId}`);
+      pushAddress(orderId, lines);
       return { code: 202, status: 'received' };
     });
     if (r.status === 'received') poll({ mail: false });
