@@ -18,6 +18,10 @@ const FIELD_LIMITS = { name: 50, additionalName: 40, addressLine1: 50, addressLi
 // DHL Parcel DE Private Shipping v1 Address schema; addressLine1 is checked as street + streetNumber
 const PAKET_LIMITS = { name: 35, additionalName: 35, addressLine2: 35, city: 35, postalCode: 17 };
 
+// Countries where DHL Paket refuses a receiver without house number (vls.gpm.address.streetNumberRequired); the other EU
+// countries take none. Checked per country in the Private Shipping sandbox, 2026-12.
+export const NUMBER_REQUIRED = new Set(['DEU', 'AUT', 'ESP', 'EST', 'ITA']);
+
 // DHL drops addressAddition1 from German labels (sandbox-tested; NLD prints it after the street) → DEU: line 2 joins name3
 export function pakExtraLines({ additionalName, addressLine2, country }) {
   if (country === 'DEU') return { name3: [additionalName, addressLine2].filter(Boolean).join(', ') || undefined };
@@ -104,7 +108,7 @@ export function prepareReceiver(input, { paket = false } = {}) {
   }
   const locker = paket ? pakLocker(receiver) : null;
   if (locker?.error) errors.push(locker.error);
-  if (paket && !locker && receiver.addressLine1 && !splitStreet(receiver.addressLine1).streetNumber) {
+  if (paket && !locker && NUMBER_REQUIRED.has(receiver.country) && receiver.addressLine1 && !splitStreet(receiver.addressLine1).streetNumber) {
     errors.push(`street "${receiver.addressLine1}" has no house number`);
   }
   if (paket && !locker && receiver.country === 'DEU') {

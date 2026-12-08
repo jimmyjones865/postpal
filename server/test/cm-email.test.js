@@ -43,6 +43,7 @@ test('no-buy rules', () => {
   assert.match(reason({}, { ...limits, boughtToday: 30 }), /daily cap/);
   assert.match(reason({ addressLines: ['A B', 'Musterallee', '81739 59', 'Germany'] }), /city "59" has no letters/);
   assert.match(reason({ addressLines: ['A B', 'Musterallee', '81739 München', 'Germany'] }), /street "Musterallee" has no house number/);
+  assert.equal(decide({ subjectOrderId: id, ...body, costEur: '15.49', addressLines: ['A B', 'Balnagowan, Palmerston Park', 'Rathmines', 'D06 H992 Dublin 6', 'Ireland'] }, limits).ok, true, 'IRL Paket without number');
   assert.match(reason({ addressLines: ['Jan 王', 'Hauptstraße 1', '10115 Berlin', 'Germany'] }), /invalid characters: 王/);
 });
 
@@ -83,6 +84,8 @@ test('prepareReceiver paket: house number, Packstation needs Postnummer', () => 
   assert.deepEqual(r({ addressLine1: 'Packstation 123' }), ['Packstation without Postnummer (6–10 digits)']);
   assert.deepEqual(r({ name: '12345678', addressLine1: 'Packstation 123' }), ['Packstation: recipient name missing']);
   assert.deepEqual(r({ addressLine1: '12 rue de la Paix', country: 'FRA' }), []);
+  assert.deepEqual(r({ addressLine1: 'Balnagowan, Palmerston Park', country: 'IRL' }), [], 'IRL: DHL takes no number');
+  assert.deepEqual(r({ addressLine1: 'Via Roma', country: 'ITA' }), ['street "Via Roma" has no house number']);
   assert.deepEqual(prepareReceiver({ name: 'A', addressLine1: 'Hauptstr.', postalCode: '1', city: 'B', country: 'DEU' }).errors, [], 'letters unchanged');
 });
 

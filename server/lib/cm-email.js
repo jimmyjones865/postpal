@@ -1,7 +1,7 @@
 // Cardmarket order (parsed by intake from the ship mail) → label decision; header helpers for the DHL paid-mail check.
 
 import { parseAddress } from './european-address-parser.js';
-import { prepareReceiver, pakLocker } from './address-rules.js';
+import { prepareReceiver, pakLocker, NUMBER_REQUIRED } from './address-rules.js';
 import { getCountryCode, EU_ISO3 } from './country-codes.js';
 
 /** First (= added by the receiving server) instance of a header from a raw header block, unfolded. */
@@ -67,7 +67,8 @@ export function decide({ subjectOrderId, orderId, addressLines, costEur }, { cos
 
   // Email path only (UI can override): catches a house number typed onto the postcode line
   if (!/\p{L}/u.test(parsed.city)) return { ok: false, reason: `city "${parsed.city}" has no letters` };
-  if (!/\d/.test(parsed.street)) return { ok: false, reason: `street "${parsed.street}" has no house number` };
+  // Only where addresses have numbers (DHL's list; Irish ones often don't)
+  if (NUMBER_REQUIRED.has(country) && !/\d/.test(parsed.street)) return { ok: false, reason: `street "${parsed.street}" has no house number` };
 
   // Letter: buyLabel prepares (sanitize + swap) again; checked here too so dry runs report bad addresses.
   // Paket: the prepared receiver goes to DHL as is.

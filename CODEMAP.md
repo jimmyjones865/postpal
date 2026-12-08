@@ -123,7 +123,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - DHL drops `addressAddition1` from German labels: DEU line 2 → `name3` (joined with additionalName, 35 together); other countries keep `addressAddition1` (printed after the street).
 - CM letter to a DE Packstation/Postfiliale → skipped (Deutsche Post doesn't deliver letters there); UI letter buys unaffected.
 - DE Packstation/Postfiliale (`pakLocker`, any line): needs a 6–10 digit Postnummer + a name, else skipped. Sent as name1 person, name2 Postnummer, street `Packstation`/`Postfiliale` + number (sandbox-tested). DHL only warns on an unknown station number — still payable.
-- Paket needs a house number (`splitStreet`: trailing, or leading for FR-style `12 rue …`).
+- House number required only in `NUMBER_REQUIRED` (DEU AUT ESP EST ITA: DHL's `streetNumberRequired`, tested per EU country in the sandbox; IRL etc. take none), for Paket (`splitStreet`: trailing, or leading for FR-style `12 rue …`) and the mail path's digit check (letters too).
 - Paket receivers: `prepareReceiver(…, { paket: true })` — sanitized, no letter swap, DHL limits (name/name3/street/addition/city 35, house number 10, plz 17; spec Private Shipping v1.2). Manual `POST /orders` checks product/insurance, DE+EU, catalog availability.
 - Intake error after the Paket order exists → CM order `paket` + pay link, not "do it manually".
 - CM orders get recipient email `shipment-<id>@cardmarket.com` (CM relay → DHL tracking mails reach the buyer). Non-DEU → `preAdvice PA_RETURN`. Region `EU` resolved via `EU_ISO3` (API has no member list).
