@@ -1,0 +1,59 @@
+{
+  "_": "From `from` (Berlin day) on, these replace cm-shipping.json + products.json (lib/postage.js tablesOn). Once in force: move them into those files, delete this one.",
+  "from": "2027-01-01",
+  "products": [
+    { "code": "1", "name": "Standardbrief", "cost": 1.15, "domestic": true, "maxWeight": 20, "group": "standard" },
+    { "code": "1002", "name": "Standardbrief Einschreiben Einwurf", "cost": 3.50, "domestic": true, "maxWeight": 20, "group": "standard", "tracked": true },
+    { "code": "1007", "name": "Standardbrief Einschreiben", "cost": 3.80, "domestic": true, "maxWeight": 20, "group": "standard", "tracked": true },
+    { "code": "11", "name": "Kompaktbrief", "cost": 1.25, "domestic": true, "maxWeight": 50, "group": "kompakt" },
+    { "code": "1012", "name": "Kompaktbrief Einschreiben Einwurf", "cost": 3.60, "domestic": true, "maxWeight": 50, "group": "kompakt", "tracked": true },
+    { "code": "1017", "name": "Kompaktbrief Einschreiben", "cost": 3.90, "domestic": true, "maxWeight": 50, "group": "kompakt", "tracked": true },
+    { "code": "21", "name": "Großbrief", "cost": 2.35, "domestic": true, "maxWeight": 1000, "group": "gross" },
+    { "code": "1022", "name": "Großbrief Einschreiben Einwurf", "cost": 4.70, "domestic": true, "maxWeight": 1000, "group": "gross", "tracked": true },
+    { "code": "1027", "name": "Großbrief Einschreiben", "cost": 5.00, "domestic": true, "maxWeight": 1000, "group": "gross", "tracked": true },
+    { "code": "31", "name": "Maxibrief", "cost": 5.00, "domestic": true, "maxWeight": 2000, "group": "maxi" },
+    { "code": "10001", "name": "Standardbrief Int.", "cost": 1.45, "domestic": false, "maxWeight": 20, "group": "standard" },
+    { "code": "11006", "name": "Standardbrief Int. Einschreiben", "cost": 5.40, "domestic": false, "maxWeight": 20, "group": "standard", "tracked": true },
+    { "code": "10011", "name": "Kompaktbrief Int.", "cost": 2.10, "domestic": false, "maxWeight": 50, "group": "kompakt" },
+    { "code": "11016", "name": "Kompaktbrief Int. Einschreiben", "cost": 6.05, "domestic": false, "maxWeight": 50, "group": "kompakt", "tracked": true },
+    { "code": "10051", "name": "Großbrief Int.", "cost": 6.80, "domestic": false, "maxWeight": 1000, "group": "gross" },
+    { "code": "11056", "name": "Großbrief Int. Einschreiben", "cost": 10.75, "domestic": false, "maxWeight": 1000, "group": "gross", "tracked": true }
+  ],
+  "costTable": {
+    "1.45": "1",
+    "1.55": "11",
+    "2.85": "21",
+    "5.50": "31",
+    "3.90": "1002",
+    "4.10": "1012",
+    "5.20": "1022",
+    "1.75": "10001",
+    "6.45": "11016",
+    "paket": {
+      "DEU": {
+        "5.49": "PAECKS",
+        "6.19": "PAECK",
+        "7.19": "PAK02",
+        "8.69": "PAK05",
+        "12.49": "PAK10",
+        "14.18": "PAK02.VERSI",
+        "15.68": "PAK05.VERSI",
+        "19.48": "PAK10.VERSI"
+      },
+      "EU": {
+        "7.99": "PAECKXS",
+        "11.49": "PAECK",
+        "15.49": "PAK02",
+        "18.49": "PAK05",
+        "23.49": "PAK10",
+        "29.49": "PAK20",
+        "32.49": "PAK05.HVERSI1000",
+        "37.49": "PAK10.HVERSI1000",
+        "43.49": "PAK20.HVERSI1000",
+        "46.49": "PAK05.HVERSI2000",
+        "51.49": "PAK10.HVERSI2000",
+        "57.49": "PAK20.HVERSI2000"
+      }
+    }
+  }
+}

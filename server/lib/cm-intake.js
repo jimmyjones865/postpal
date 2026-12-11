@@ -18,7 +18,7 @@ import { archiveFolderFromEnv } from './mail-archive.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
 import { parseWindow, printWindowState, showWindow } from './print-window.js';
 import { pakProductName } from './paket.js';
-import { loadTables } from './postage.js';
+import { loadTables, decideTables } from './postage.js';
 
 // Dedupe needs entries back to the 7-day lookback (IMAP SINCE is day-granular); 14 leaves margin
 const KEEP_MS = 14 * 86_400_000;
@@ -31,7 +31,7 @@ const RECOVER_AFTER_MS = 60_000;
 // Accepted from intake, not processed yet: picked up by the next pass (mail data kept in the order)
 const WAITING = new Set(['received', 'retry', 'queued']);
 // Carried from one status to the next: a retry or queued order is processed again from them
-const KEEP = ['buyer', 'mail', 'soldPosted', 'manual'];
+const KEEP = ['buyer', 'mail', 'soldPosted', 'manual', 'receivedAt'];
 export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
 
 let stopping = false;
@@ -400,7 +400,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       }
       logger.info(`[CM] Processing order ${orderId}`);
       try {
-        await processOrder(orderId, o.buyer, { subjectOrderId: orderId, ...o.mail }, tables);
+        await processOrder(orderId, o.buyer, { subjectOrderId: orderId, ...o.mail }, decideTables(tables, o.receivedAt));
       } catch (err) {
         await orderFailed(orderId, o.buyer, err);
       }
@@ -522,10 +522,10 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       }
       if (manual) {
         await refreshSettings();
-        const check = decide({ subjectOrderId: orderId, ...parsed }, { ...await loadTables(), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+        const check = decide({ subjectOrderId: orderId, ...parsed }, { ...decideTables(await loadTables()), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
         if (!check.ok) return { code: 400, error: check.reason };
       }
-      await record(orderId, 'received', { buyer: typeof buyer === 'string' ? buyer : '', mail: parsed, soldPosted: Boolean(soldPosted), manual: Boolean(manual) });
+      await record(orderId, 'received', { buyer: typeof buyer === 'string' ? buyer : '', mail: parsed, soldPosted: Boolean(soldPosted), manual: Boolean(manual), receivedAt: new Date().toISOString() });
       logger.info(`[CM] Received order ${orderId}${manual ? ' (manual)' : ''}`);
       return { code: 202, status: 'received' };
     });
@@ -549,7 +549,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       if (known.status !== 'skipped' || !known.mail) return { code: 409, error: `not fixable (${known.status})` };
       await refreshSettings();
       const mail = { ...known.mail, addressLines: lines };
-      const check = decide({ subjectOrderId: orderId, ...mail }, { ...await loadTables(), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+      const check = decide({ subjectOrderId: orderId, ...mail }, { ...decideTables(await loadTables(), known.receivedAt), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
       if (!check.ok) return { code: 400, error: check.reason };
       await record(orderId, 'received', { mail, manual: true });
       logger.info(`[CM] Address fixed for order ${orderId}`);

@@ -11,6 +11,8 @@ services:
       - ./public/products.json:/app/public/products.json:ro
       # Cardmarket shipping cost → product code; edit, then recreate the container
       - ./server/cm-shipping.json:/app/cm-shipping.json:ro
+      # Next price period (its own `from` day): replaces both files above from then on
+      - ./server/postage-next.json:/app/postage-next.json:ro
     # All settings from .env (see .env.example); container paths fixed here
     env_file: .env
     environment:

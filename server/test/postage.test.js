@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { estimatePostage } from '../lib/postage.js';
+import { estimatePostage, decideTables } from '../lib/postage.js';
 
 const tables = {
   costTable: JSON.parse(readFileSync(new URL('../cm-shipping.json', import.meta.url))),
   // repo: public/ beside server/; image: server/ is the app root, public/ inside it
   products: JSON.parse(readFileSync(['../../public/products.json', '../public/products.json'].map(u => new URL(u, import.meta.url)).find(existsSync))),
-  history: JSON.parse(readFileSync(new URL('../postage-history.json', import.meta.url)))
+  history: JSON.parse(readFileSync(new URL('../postage-history.json', import.meta.url))),
+  next: JSON.parse(readFileSync(new URL('../postage-next.json', import.meta.url)))
 };
 const est = (feeCents, date, country = 'DEU') => estimatePostage({ feeCents, date, country }, tables);
 
@@ -33,4 +34,24 @@ test('bad input → null', () => {
   assert.equal(est(125, null), null);
   assert.equal(est(125, 'nope'), null);
   assert.equal(est(null, '2025-03-01T10:00:00Z'), null);
+});
+
+test('next period from its Berlin day', () => {
+  assert.deepEqual(est(125, '2026-12-31T22:59:00Z'), { cents: 95, product: 'Standardbrief' });
+  assert.equal(est(125, '2026-12-31T23:00:00Z'), null);
+  assert.deepEqual(est(145, '2026-12-31T23:00:00Z'), { cents: 115, product: 'Standardbrief' });
+  assert.deepEqual(est(1249, '2027-02-01T10:00:00Z', 'DEU'), { cents: 1149, product: 'DHL Paket 10 kg' });
+});
+
+test('decideTables: fee by order day, price by today', () => {
+  // 1.55 = Standardbrief Int. fee in 2026, Kompaktbrief fee in 2027
+  const t = decideTables(tables, '2026-12-31T12:00:00Z', new Date('2027-01-02T10:00:00Z'));
+  assert.equal(t.costTable['1.55'], '10001');
+  assert.equal(t.products.find(p => p.code === '10001').cost, 1.45);
+  assert.equal(decideTables(tables, undefined, new Date('2027-01-02T10:00:00Z')).costTable['1.55'], '11');
+});
+
+test('next tables: every mapped letter code is a product', () => {
+  const { costTable, products } = tables.next;
+  for (const [fee, code] of Object.entries(costTable)) if (typeof code === 'string') assert.ok(products.some(p => p.code === code), fee);
 });

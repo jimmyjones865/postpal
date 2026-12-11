@@ -10,31 +10,49 @@ import { pakProductName } from './paket.js';
 const costTablePath = () => process.env.CM_SHIPPING_PATH || new URL('../cm-shipping.json', import.meta.url).pathname;
 const productsPath = () => path.join(process.env.STATIC_PATH || new URL('../public', import.meta.url).pathname, 'products.json');
 const historyPath = new URL('../postage-history.json', import.meta.url).pathname;
+const nextPath = () => process.env.POSTAGE_NEXT_PATH || new URL('../postage-next.json', import.meta.url).pathname;
 // CM fee = postage + CM's parcel packaging fee (help.cardmarket.com/en/ShippingCosts); letter fees map to products.json
 const PAKET_FEE_CENTS = 100;
 
-/** Re-read on every call: cm-shipping.json + products.json are volume-mounted and edited without restart. */
+const readJson = async file => JSON.parse(await fs.readFile(file, 'utf8'));
+const readOptional = file => readJson(file).catch(err => { if (err.code === 'ENOENT') return null; throw err; });
+
+/** Re-read on every call: cm-shipping.json, products.json, postage-next.json are volume-mounted and edited without restart. */
 export const loadTables = async () => ({
-  costTable: JSON.parse(await fs.readFile(costTablePath(), 'utf8')),
-  products: JSON.parse(await fs.readFile(productsPath(), 'utf8')),
-  history: JSON.parse(await fs.readFile(historyPath, 'utf8'))
+  costTable: await readJson(costTablePath()),
+  products: await readJson(productsPath()),
+  history: await readJson(historyPath),
+  next: await readOptional(nextPath())
 });
+
+/** Tables in force on a Berlin day: postage-next.json from its `from` day on, else cm-shipping.json + products.json. */
+export function tablesOn(tables, day) {
+  const t = tables.next && day >= tables.next.from ? tables.next : tables;
+  return { costTable: t.costTable, products: t.products };
+}
+
+/** For a label bought now: fee → product by the order's day (CM's fee then), product price by today's (what Internetmarke charges). */
+export function decideTables(tables, orderedAt, now = new Date()) {
+  return { costTable: tablesOn(tables, berlinDay(orderedAt ?? now)).costTable, products: tablesOn(tables, berlinDay(now)).products };
+}
 
 const cents = eur => Math.round(eur * 100);
 const feeKey = feeCents => (feeCents / 100).toFixed(2);
 
 /**
  * { feeCents, date (ISO, Berlin day decides the period), country (ISO3 | null) } → { cents, product } | null.
- * Before history.currentFrom: the period's own rates. From then: cm-shipping.json; a Paket fee for the order's zone
+ * Before history.currentFrom: the period's own rates. From then: the day's tables (tablesOn); a Paket fee for the order's zone
  * (DEU / EU), else any zone (no country, or one postpal can't ship Paket to).
  */
-export function estimatePostage({ feeCents, date, country }, { costTable, products, history }) {
+export function estimatePostage({ feeCents, date, country }, tables) {
+  const { history } = tables;
   if (!Number.isInteger(feeCents) || Number.isNaN(Date.parse(date))) return null;
   const day = berlinDay(date);
   if (day < history.currentFrom) {
     const rate = history.periods.filter(p => p.from <= day).sort((a, b) => b.from.localeCompare(a.from))[0]?.rates[feeCents];
     return rate ? { cents: rate[0], product: rate[1] } : null;
   }
+  const { costTable, products } = tablesOn(tables, day);
   const fee = feeKey(feeCents);
   const zones = costTable.paket || {};
   const own = zones[country] ?? (EU_ISO3.has(country) ? zones.EU : undefined);
