@@ -1,5 +1,5 @@
 // Cardmarket order → label bought + printed. Orders arrive from intake (POST /api/ship: its parse of the ship mail, or a SOLD mail +
-// typed address), are recorded `received` and processed here (print window, cap, recovery). IMAP only for DHL paid-cart mails.
+// typed address), are recorded `received` and processed here (cap, recovery; intake holds them outside its print window). IMAP only for DHL paid-cart mails.
 
 import fs from 'fs/promises';
 import path from 'path';
@@ -16,7 +16,6 @@ import { pushEvents } from './events.js';
 import { plzCityWarning } from './plz-check.js';
 import { archiveFolderFromEnv } from './mail-archive.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
-import { parseWindow, printWindowState, showWindow } from './print-window.js';
 import { pakProductName } from './paket.js';
 import { loadTables, decideTables } from './postage.js';
 
@@ -30,7 +29,7 @@ const RECOVER = new Set(['uncertain', 'bought-unstored', 'interrupted', 'error']
 const RECOVER_AFTER_MS = 60_000;
 // Accepted from intake, not processed yet: picked up by the next pass (mail data kept in the order)
 const WAITING = new Set(['received', 'retry', 'queued']);
-// Carried from one status to the next: a retry or queued order is processed again from them
+// Carried from one status to the next: a retry order is processed again from them (queued = held by the old print window, goes out like received)
 const KEEP = ['buyer', 'mail', 'soldPosted', 'manual', 'receivedAt'];
 export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
 
@@ -72,15 +71,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     if (cfg.topupCents && (cfg.topupCents < MIN_TOPUP_CENTS || cfg.topupCents > TOPUP_MAX_CENTS)) {
       warnOnce(`[CM] auto top-up must be ${MIN_TOPUP_CENTS / 100}–${TOPUP_MAX_CENTS / 100} € (DHL min, TOPUP_MAX_EUR); auto top-up off`);
       cfg.topupCents = 0;
-    }
-    cfg.windows = {};
-    for (const [key, name] of [['weekday', 'printWindowWeekday'], ['weekend', 'printWindowWeekend']]) {
-      try {
-        cfg.windows[key] = parseWindow(s[name]);
-      } catch (err) {
-        warnOnce(`[CM] ${name}: ${err.message}; printing around the clock`);
-        cfg.windows[key] = null;
-      }
     }
   }
   applySettings();
@@ -383,21 +373,11 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
 
-  /** received / queued / retry orders → processed from their stored mail data. Outside the print window a new order is queued (manual: no window). */
+  /** received / queued / retry orders → processed from their stored mail data. intake sends them only inside its print window. */
   async function processWaiting(tables) {
     for (const [orderId, o] of Object.entries(state.orders)) {
       if (stopping) return;
       if (!WAITING.has(o.status) || !o.mail) continue;
-      if (!o.manual) {
-        const win = printWindowState(cfg.windows);
-        if (!win.open) {
-          if (o.status === 'received') {
-            await record(orderId, 'queued', { opens: win.opens });
-            await notify(`${o.buyer}\n⏰ CM ${orderId}: queued until ${win.opens}`);
-          }
-          continue;
-        }
-      }
       logger.info(`[CM] Processing order ${orderId}`);
       try {
         await processOrder(orderId, o.buyer, { subjectOrderId: orderId, ...o.mail }, decideTables(tables, o.receivedAt));
@@ -460,7 +440,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     } else {
       refusedFor = undefined;
     }
-    const summary = `${cfg.dryRun ? 'DRY RUN' : 'LIVE'}, max ${cfg.dailyCap} labels/day, print window weekday ${showWindow(cfg.windows.weekday)} / weekend ${showWindow(cfg.windows.weekend)}, auto top-up ${cfg.topupCents ? `${eur(cfg.topupCents)} € when balance < label, max ${eur(cfg.topupDailyMaxCents)} €/day` : 'off'}`;
+    const summary = `${cfg.dryRun ? 'DRY RUN' : 'LIVE'}, max ${cfg.dailyCap} labels/day, auto top-up ${cfg.topupCents ? `${eur(cfg.topupCents)} € when balance < label, max ${eur(cfg.topupDailyMaxCents)} €/day` : 'off'}`;
     if (summary === lastSummary) return;
     logger.info(`[CM] ${summary}`);
     if (lastSummary) await notify(`⚙️ CM intake settings changed: ${summary}`);
@@ -499,7 +479,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   /**
    * POST /api/ship from intake: { orderId, buyer, parsed, soldPosted, manual }. Recorded `received` (mail data kept) → 202, processed
    * right after. Known order: 200 (duplicate ship mail) or 202 while still waiting. manual = paid order whose ship mail never came
-   * (SOLD mail + address typed from the CM order page): decide checked first so a typo can be fixed and resent (400), no print window,
+   * (SOLD mail + address typed from the CM order page): decide checked first so a typo can be fixed and resent (400),
    * 409 when the order is known. → { code, status } or { code, error }.
    */
   async function ship({ orderId, buyer, parsed, soldPosted, manual } = {}) {
@@ -535,7 +515,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
 
   /**
    * Skipped order (address rule) → edited address lines, checked by decide first (400 = still bad, nothing changed), then processed
-   * as a manual order: no print window, CM order id kept (Paket tracking mail to CM, shipped event + postage to turbosales).
+   * as a manual order: CM order id kept (Paket tracking mail to CM, shipped event + postage to turbosales).
    */
   async function fixAddress({ orderId, addressLines } = {}) {
     if (!Array.isArray(addressLines) || addressLines.length < 2 || addressLines.length > 8

@@ -5,7 +5,6 @@ import fs from 'fs';
 import path from 'path';
 import { loadServerConfig, envNum } from './config.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS } from './topups.js';
-import { parseWindow } from './print-window.js';
 
 const PRINTER_DEFAULTS = {
   printerName: '',
@@ -35,9 +34,7 @@ function intakeFromEnv() {
     // Default = one top-up per day: a mistake (loop, wrong price) costs at most one charge
     autoTopupDailyMaxEur: envNum('AUTO_TOPUP_DAILY_MAX_EUR', autoTopupEur),
     // 10× 2 kg DHL coupon price per stamp; a PAK02 label paid by coupon shows price 0
-    paketCouponEur: envNum('PAKET_COUPON_EUR', 6.09),
-    printWindowWeekday: process.env.PRINT_WINDOW_WEEKDAY?.trim() || '',
-    printWindowWeekend: process.env.PRINT_WINDOW_WEEKEND?.trim() || ''
+    paketCouponEur: envNum('PAKET_COUPON_EUR', 6.09)
   };
 }
 
@@ -64,16 +61,9 @@ const CHECKS = {
     autoTopupEur: v => v === 0 || (isNum(v) && v * 100 >= MIN_TOPUP_CENTS && v * 100 <= TOPUP_MAX_CENTS)
       || `0 (off) or ${MIN_TOPUP_CENTS / 100}–${TOPUP_MAX_CENTS / 100}`,
     autoTopupDailyMaxEur: nonNeg,
-    paketCouponEur: nonNeg,
-    printWindowWeekday: checkWindow,
-    printWindowWeekend: checkWindow
+    paketCouponEur: nonNeg
   }
 };
-
-function checkWindow(v) {
-  if (typeof v !== 'string') return false;
-  try { parseWindow(v); return true; } catch (err) { return err.message; }
-}
 
 /** Throws { status: 400 } on the first bad key or value. */
 function validate(patch) {
@@ -89,7 +79,7 @@ function validate(patch) {
       if (!checks[key]) throw fail(`unknown setting ${section}.${key}`);
       if (v === null) continue;
       const ok = checks[key](v);
-      if (ok !== true) throw fail(`${section}.${key}: ${typeof ok === 'string' && key.startsWith('printWindow') ? ok : `invalid value ${JSON.stringify(v)}${typeof ok === 'string' ? ` (${ok})` : ''}`}`);
+      if (ok !== true) throw fail(`${section}.${key}: invalid value ${JSON.stringify(v)}${typeof ok === 'string' ? ` (${ok})` : ''}`);
     }
   }
 }

@@ -50,6 +50,4 @@ export interface IntakeSettings {
   autoTopupEur: number;
   autoTopupDailyMaxEur: number;
   paketCouponEur: number;
-  printWindowWeekday: string;
-  printWindowWeekend: string;
 }

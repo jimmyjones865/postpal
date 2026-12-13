@@ -26,9 +26,7 @@ test('ship: manual checked first, received → processed, duplicates; print wind
   }).listen(0);
   await new Promise(r => sales.once('listening', r));
   process.env.SALES_URL = `http://127.0.0.1:${sales.address().port}`;
-  // Berlin 00:00-00:01 = closed now (unless the test runs at midnight)
-  const closed = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' }).format(new Date()) === '00:00' ? '00:02-00:03' : '00:00-00:01';
-  const intakeSettings = { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0, printWindowWeekday: '', printWindowWeekend: '' };
+  const intakeSettings = { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0 };
   const settings = { get: () => ({ intake: intakeSettings, senderAddress: {}, printerConfig: {} }) };
   const intake = startCmIntake({ settings, storagePath: dir, getCredentials: () => ({}) });
   const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'cm-orders.json'), 'utf8'));
@@ -50,16 +48,9 @@ test('ship: manual checked first, received → processed, duplicates; print wind
     assert.deepEqual(await intake.ship({ orderId: '1300000002', buyer: 'b', parsed: parsedMail('cm-de') }), { code: 200, status: 'dry-run' }, 'late ship mail = duplicate');
     assert.deepEqual(state().orders['1300000002'], first);
 
-    intakeSettings.printWindowWeekday = intakeSettings.printWindowWeekend = closed;
     assert.equal((await intake.ship({ orderId: '1300000001', buyer: 'c', parsed: parsedMail('cm-en') })).code, 202);
     await intake.pollNow();
-    assert.equal(state().orders['1300000001'].status, 'queued');
-    assert.equal(state().orders['1300000001'].mail.orderId, '1300000001', 'mail data kept while queued');
-    assert.deepEqual(await intake.ship({ orderId: '1300000001', parsed: parsedMail('cm-en') }), { code: 202, status: 'queued' });
-
-    intakeSettings.printWindowWeekday = intakeSettings.printWindowWeekend = '';
-    await intake.pollNow();
-    assert.equal(state().orders['1300000001'].status, 'dry-run', 'processed once the window opens');
+    assert.equal(state().orders['1300000001'].status, 'dry-run', 'no window here: intake holds orders');
     assert.deepEqual(posted, [], 'no sale, no postage in dry run');
   } finally {
     sales.close();
@@ -74,7 +65,7 @@ test('fixAddress: skipped order → edited address checked, then processed with 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-intake-'));
   for (const k of ['MAIL_SERVER', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'DISCORD_WEBHOOK_URL', 'SALES_URL']) delete process.env[k];
   process.env.STATIC_PATH = publicDir;
-  const intakeSettings = { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0, printWindowWeekday: '', printWindowWeekend: '' };
+  const intakeSettings = { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0 };
   const settings = { get: () => ({ intake: intakeSettings, senderAddress: {}, printerConfig: {} }) };
   const intake = startCmIntake({ settings, storagePath: dir, getCredentials: () => ({}) });
   const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'cm-orders.json'), 'utf8'));

@@ -29,13 +29,12 @@ interface SettingsPanelProps {
 type IntakeTextKey = Exclude<keyof IntakeSettings, 'dryRun'>;
 
 /** Empty = env value (shown as placeholder). Saved on blur or Enter; a rejected value reverts. */
-function IntakeField({ name, label, hint, stored, envValue, numeric, onSave }: {
+function IntakeField({ name, label, hint, stored, envValue, onSave }: {
   name: IntakeTextKey;
   label: string;
   hint?: string;
   stored: IntakeSettings[IntakeTextKey] | undefined;
   envValue: IntakeSettings[IntakeTextKey];
-  numeric?: boolean;
   onSave: SettingsPanelProps['onUpdateIntake'];
 }) {
   const { t } = useTranslation();
@@ -46,7 +45,7 @@ function IntakeField({ name, label, hint, stored, envValue, numeric, onSave }: {
   const commit = async () => {
     const text = draft.trim();
     if (text === shown) return;
-    const value = text === '' ? null : numeric ? Number(text.replace(',', '.')) : text;
+    const value = text === '' ? null : Number(text.replace(',', '.'));
     try {
       await onSave({ [name]: value });
     } catch (e) {
@@ -60,8 +59,8 @@ function IntakeField({ name, label, hint, stored, envValue, numeric, onSave }: {
       <Label className="config-label">{label}</Label>
       <Input
         type="text"
-        inputMode={numeric ? 'decimal' : undefined}
-        placeholder={`${envValue === '' ? '24h' : envValue} (${t('settings.envDefault')})`}
+        inputMode="decimal"
+        placeholder={`${envValue} (${t('settings.envDefault')})`}
         value={draft}
         onChange={e => setDraft(e.target.value)}
         onBlur={commit}
@@ -159,8 +158,8 @@ export function SettingsPanel({
       toast.error(t('settings.saveFailed'), { description: (e as Error).message });
     }
   };
-  const field = (name: IntakeTextKey, label: string, hint?: string, numeric = true) => (
-    <IntakeField name={name} label={label} hint={hint} numeric={numeric}
+  const field = (name: IntakeTextKey, label: string, hint?: string) => (
+    <IntakeField name={name} label={label} hint={hint}
       stored={storedIntake[name]} envValue={defaults.intake[name]} onSave={onUpdateIntake} />
   );
 
@@ -590,11 +589,6 @@ export function SettingsPanel({
             {field('autoTopupDailyMaxEur', t('settings.autoTopupDailyMaxEur'))}
           </div>
           <p className="text-xs text-muted-foreground">{t('settings.autoTopupHint')}</p>
-          <div className="grid grid-cols-2 gap-2">
-            {field('printWindowWeekday', t('settings.printWindowWeekday'), undefined, false)}
-            {field('printWindowWeekend', t('settings.printWindowWeekend'), undefined, false)}
-          </div>
-          <p className="text-xs text-muted-foreground">{t('settings.printWindowHint')}</p>
           <p className="text-xs text-muted-foreground border-t border-border pt-3">{t('settings.intakeHint')}</p>
         </TabsContent>
       </Tabs>
