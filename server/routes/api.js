@@ -93,7 +93,10 @@ export function createApiRouter() {
   router.get('/ship', async (req, res) => {
     try {
       const orders = await readCmOrders(PDF_STORAGE_PATH);
-      res.json({ orders: Object.fromEntries(Object.entries(orders).map(([id, o]) => [id, o.status])) });
+      // notes: order outcomes for intake's message (cm-intake tell + Paket label after payment), oldest first
+      const notes = Object.fromEntries(Object.entries(orders).filter(([, o]) => o.notes?.length).map(([id, o]) => [id, o.notes]));
+      for (const [id, n] of Object.entries(await paket?.cmNotes() ?? {})) notes[id] = [...(notes[id] || []), ...n].sort((a, b) => a.at.localeCompare(b.at));
+      res.json({ orders: Object.fromEntries(Object.entries(orders).map(([id, o]) => [id, o.status])), notes });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

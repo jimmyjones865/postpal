@@ -200,7 +200,11 @@ test('pay all: one cart for every open order, items matched by position + recipi
   assert.deepEqual(t.saved.map(l => [l.meta.paketOrderId, l.pakId]), [['1315370697', 'P2'], ['o1', 'P1']]);
   const list = await t.svc.listOrders();
   assert.deepEqual(list.map(o => o.status), ['done', 'done']);
-  assert.equal(t.notices.filter(n => n.includes('✅')).length, 2);
+  assert.equal(t.notices.filter(n => n.includes('✅')).length, 1, 'CM order: a note for intake, not a post');
+  const notes = await t.svc.cmNotes();
+  assert.deepEqual(Object.keys(notes), ['1315370697']);
+  assert.match(notes['1315370697'][0].text, /^✅ Paket 1315370697: /);
+  assert.equal(notes['1315370697'][0].alert, false);
   assert.ok((await t.svc.payAll()).empty);
 });
 

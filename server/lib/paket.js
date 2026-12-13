@@ -365,7 +365,14 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
         const warn = hadLabels.has(id) ? '\n⚠️ Another paid cart for this order — cancel one in DHL\'s checkout ("Versandmarke stornieren") if it was a double payment.' : '';
         const address = o.recipientAddress ? `\n\`\`\`\n${o.recipientAddress}\n\`\`\`` : '';
         const price = item.price ? ` ${item.price.toFixed(2)} €` : '';
-        await notify(`${o.summary ?? o.buyer ?? id}\n✅ Paket ${id}: ${o.productName}${price}, ${printNote}\n📦 **${item.shipmentNumber}** [Tracking](<${TRACK_URL}${encodeURIComponent(item.shipmentNumber)}>)${address}${o.soldPosted ? '' : o.itemList ?? ''}${warn}`);
+        const line = `✅ Paket ${id}: ${o.productName}${price}, ${printNote}\n📦 **${item.shipmentNumber}** [Tracking](<${TRACK_URL}${encodeURIComponent(item.shipmentNumber)}>)${address}${warn}`;
+        if (o.cmOrderId) {
+          // CM order: a note for intake's order message (GET /api/ship), like cm-intake's
+          o.notes = [...(o.notes || []), { at: new Date().toISOString(), text: line, alert: Boolean(warn) || (!p.success && !p.skipped) }].slice(-10);
+          await save();
+        } else {
+          await notify(`${o.buyer ?? id}\n${line}`);
+        }
       }
       if (unmatched.length && !known?.unmatchedNoted) {
         // Paid but not mapped: taken out of pay-all and reminders so they can't be paid again
@@ -425,5 +432,11 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
     await remindUnpaid();
   }
 
-  return { addOrder, getOrder, listOrders, startPayment, payAll, payAllLink, handlePaidCart, pollMails, payLink, quote, products, allProducts, remindUnpaid };
+  /** CM order id → its Paket notes (label fetched after payment). */
+  async function cmNotes() {
+    await load();
+    return Object.fromEntries(Object.values(state.orders).filter(o => o.cmOrderId && o.notes?.length).map(o => [o.cmOrderId, o.notes]));
+  }
+
+  return { addOrder, getOrder, listOrders, cmNotes, startPayment, payAll, payAllLink, handlePaidCart, pollMails, payLink, quote, products, allProducts, remindUnpaid };
 }

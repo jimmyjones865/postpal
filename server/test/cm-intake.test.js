@@ -44,6 +44,8 @@ test('ship: manual checked first, received → processed, duplicates; print wind
     assert.equal(first.status, 'dry-run');
     assert.equal(first.recipientAddress, ADDRESS.join('\n'));
     assert.equal(first.soldPosted, true);
+    assert.match(first.notes.at(-1).text, /^🧪 CM 1300000002: would buy /, 'outcome = note for intake');
+    assert.equal(first.notes.at(-1).alert, false);
     assert.equal((await intake.ship({ orderId: '1300000002', parsed: sold, manual: true })).code, 409);
     assert.deepEqual(await intake.ship({ orderId: '1300000002', buyer: 'b', parsed: parsedMail('cm-de') }), { code: 200, status: 'dry-run' }, 'late ship mail = duplicate');
     assert.deepEqual(state().orders['1300000002'], first);
