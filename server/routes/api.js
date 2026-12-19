@@ -17,7 +17,8 @@ import { createTracker } from '../lib/tracking.js';
 import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
 import { printWithSettings } from '../lib/print-label.js';
-import { loadTables, estimatePostage } from '../lib/postage.js';
+import { loadTables, estimatePostage, pingIfTablesChanged } from '../lib/postage.js';
+import { initSales, pushReprice } from '../lib/sales.js';
 
 /**
  * Creates the main API router with all sub-routes.
@@ -78,6 +79,15 @@ export function createApiRouter() {
   let cmIntake;
   // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
   initEvents(PDF_STORAGE_PATH);
+  initSales(PDF_STORAGE_PATH);
+  // Fee tables are edited without restart: a change re-prices turbosales' estimates (checked at start + every 10 min)
+  if (process.env.SALES_URL) {
+    const checkTables = () => pingIfTablesChanged(PDF_STORAGE_PATH, pushReprice)
+      .then(sent => sent && logger.info('[Sales] Postage tables changed, re-price queued'))
+      .catch(err => logger.warn('[Sales] Postage tables check failed:', err.message));
+    checkTables();
+    setInterval(checkTables, 10 * 60_000).unref();
+  }
   const tracker = process.env.DHL_PAKET_API_KEY ? createTracker({
     storagePath: PDF_STORAGE_PATH,
     apiKey: process.env.DHL_PAKET_API_KEY,

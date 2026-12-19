@@ -2,6 +2,7 @@
 // estimate for CM orders without a label (POST /api/postage/estimate) both read it.
 
 import fs from 'fs/promises';
+import { createHash } from 'crypto';
 import path from 'path';
 import { berlinDay } from './config.js';
 import { EU_ISO3 } from './country-codes.js';
@@ -63,4 +64,15 @@ export function estimatePostage({ feeCents, date, country }, tables) {
   }
   const letter = typeof costTable[fee] === 'string' && products.find(p => p.code === costTable[fee]);
   return letter ? { cents: cents(letter.cost), product: letter.name } : null;
+}
+
+/** Tables' hash differs from the last one sent (`postage-tables.sha` in storagePath) → turbosales re-prices; → true if pinged. */
+export async function pingIfTablesChanged(storagePath, ping) {
+  const file = path.join(storagePath, 'postage-tables.sha');
+  const hash = createHash('sha256').update(JSON.stringify(await loadTables())).digest('hex');
+  const last = await fs.readFile(file, 'utf8').catch(() => null);
+  if (hash === last) return false;
+  await ping();
+  await fs.writeFile(file, hash);
+  return true;
 }

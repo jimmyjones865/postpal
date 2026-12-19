@@ -1,18 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { pushPostage, pushAddress, paketPostageEur } from '../lib/sales.js';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { initSales, flushSales, pushPostage, pushAddress, pushReprice, paketPostageEur } from '../lib/sales.js';
+import { pingIfTablesChanged } from '../lib/postage.js';
 
-test('pushPostage: posts to SALES_URL, off when unset, nothing without a price, never throws when down', async () => {
+test('sales outbox: saved first, kept while turbosales is down or answers 404/5xx, a bad request dropped', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sales-'));
   const got = [];
+  let status = 503;
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
-    req.on('end', () => { got.push({ url: req.url, body: JSON.parse(body) }); res.end('{}'); });
+    req.on('end', () => {
+      got.push({ url: req.url, body: JSON.parse(body) });
+      res.writeHead(req.url.endsWith('/address') ? 404 : req.url.includes('bad') ? 400 : status).end('{}');
+    });
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const outbox = async () => JSON.parse(await fs.readFile(path.join(dir, 'sales-outbox.json'), 'utf8'));
   try {
     delete process.env.SALES_URL;
+    clearInterval(initSales(dir));
     await pushPostage('1', 1.8, 'Standardbrief');
     assert.equal(got.length, 0);
     process.env.SALES_URL = `http://127.0.0.1:${server.address().port}`;
@@ -20,15 +31,33 @@ test('pushPostage: posts to SALES_URL, off when unset, nothing without a price, 
     await pushPostage('1', null, 'x');
     await pushAddress('1', ['A', 'B']);
     await pushAddress('1', []);
-    assert.deepEqual(got, [
-      { url: '/api/sales/1/postage', body: { postageEur: 1.8, product: 'Standardbrief' } },
-      { url: '/api/sales/1/address', body: { addressLines: ['A', 'B'] } }
-    ]);
+    await pushPostage('bad', 1, 'x');
+    await pushReprice();
+    const postage = { path: '/api/sales/1/postage', body: { postageEur: 1.8, product: 'Standardbrief' } };
+    const address = { path: '/api/sales/1/address', body: { addressLines: ['A', 'B'] } };
+    const reprice = { path: '/api/postage/reprice', body: {} };
+    assert.deepEqual(await outbox(), [postage, address, reprice]);
+    status = 200;
+    assert.equal(await flushSales(), 2);
+    assert.deepEqual(await outbox(), [address]);
+    assert.deepEqual(got.slice(-3).map(g => [g.url, g.body]), [[postage.path, postage.body], [address.path, address.body], [reprice.path, reprice.body]]);
   } finally {
+    delete process.env.SALES_URL;
     await new Promise(r => server.close(r));
   }
-  await pushPostage('1', 1.8, 'x');
-  delete process.env.SALES_URL;
+});
+
+test('pingIfTablesChanged: pings once per tables hash', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tables-'));
+  process.env.STATIC_PATH = new URL('../../public', import.meta.url).pathname;
+  let pings = 0;
+  const ping = async () => { pings++; };
+  assert.equal(await pingIfTablesChanged(dir, ping), true);
+  assert.equal(await pingIfTablesChanged(dir, ping), false);
+  await fs.writeFile(path.join(dir, 'postage-tables.sha'), 'old');
+  assert.equal(await pingIfTablesChanged(dir, ping), true);
+  assert.equal(pings, 2);
+  delete process.env.STATIC_PATH;
 });
 
 test('paketPostageEur: coupon price for a 0 € PAK02, null for 0 on anything else', () => {
