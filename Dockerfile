@@ -1,5 +1,5 @@
 # Stage 1: Build frontend
-FROM node:24-alpine AS frontend-builder
+FROM node:26-alpine AS frontend-builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm install
@@ -7,7 +7,7 @@ COPY . .
 RUN npm run build
 
 # Stage 2: Production server (using slim for better compatibility)
-FROM node:24-slim
+FROM node:26-slim
 WORKDIR /app
 
 # canvas' prebuilt binary links libexpat, which the slim base no longer ships
