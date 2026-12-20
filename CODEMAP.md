@@ -2,6 +2,8 @@
 
 Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express (ESM JS). They talk only via `/api/*`.
 
+- `backup.sh` — host cron 04:58: `docker cp` of the `labels-data` volume (state JSON, written by rename, + label PDFs) → borg repo `postpal` on the Storage Box, encrypted (`repokey`; `.backup.env`: `BORG_PASSPHRASE`, `HETZNER_USER` / `HETZNER_URL`, not `.env`, which goes into the container). Keeps 7 daily / 4 weekly / 12 monthly.
+
 ## Server (`server/`)
 - `index.js` — Express app: JSON body, `/api` router, `/products.json` (today's products via `tablesOn`), static frontend, SPA fallback, graceful shutdown.
 - `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, config, `GET/PATCH /settings`, parse-address; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status } }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders), `POST /ship/:orderId/address` (`cmIntake.fixAddress`).
