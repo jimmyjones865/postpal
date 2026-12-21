@@ -80,16 +80,31 @@ export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
     res.json({ tracking: tracking.map(t => ({ ...t, ...tracker?.get(t.id) })) });
   });
 
-  router.post('/:key/done', async (req, res) => {
-    const keys = new Set((await shipments()).map(s => s.key));
-    if (!keys.has(req.params.key)) return res.status(404).json({ error: 'Unknown shipment' });
+  // Marks shipments done; drops marks of vanished ones (source orders are pruned after 14 days)
+  async function markDone(list, keys) {
+    const live = new Set(list.map(s => s.key));
     await serial(async () => {
       const state = await loadState();
-      state.done[req.params.key] = new Date().toISOString();
-      // Source orders are pruned after 14 days; drop done marks for vanished ones
-      for (const k of Object.keys(state.done)) if (!keys.has(k)) delete state.done[k];
+      const at = new Date().toISOString();
+      for (const k of keys) state.done[k] = at;
+      for (const k of Object.keys(state.done)) if (!live.has(k)) delete state.done[k];
       await saveState(state);
     });
+  }
+
+  // Every shipment of one order (CM shipping page userscript, after the tracking number went to CM)
+  router.post('/order/:orderKey/done', async (req, res) => {
+    const list = await shipments();
+    const keys = list.filter(s => s.orderKey === req.params.orderKey).map(s => s.key);
+    if (!keys.length) return res.status(404).json({ error: 'No tracked shipment for this order' });
+    await markDone(list, keys);
+    res.json({ ok: true, keys });
+  });
+
+  router.post('/:key/done', async (req, res) => {
+    const list = await shipments();
+    if (!list.some(s => s.key === req.params.key)) return res.status(404).json({ error: 'Unknown shipment' });
+    await markDone(list, [req.params.key]);
     res.json({ ok: true });
   });
 
