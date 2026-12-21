@@ -22,14 +22,14 @@ export async function listShipments({ storagePath, storage, paket }) {
     const trackId = label && (label.trackId || label.voucherId);
     if (!trackId) continue;
     list.push({
-      key: `cm:${id}`, kind: 'letter', at: o.at, buyer: o.buyer, flag: flagOf(o.recipientAddress), recipient: firstLine(o.recipientAddress),
+      key: `cm:${id}`, orderKey: `cm:${id}`, kind: 'letter', at: o.at, buyer: o.buyer, flag: flagOf(o.recipientAddress), recipient: firstLine(o.recipientAddress),
       productName: o.productName, status: o.status,
       tracking: [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }],
     });
   }
   for (const o of paketOrders) {
     list.push({
-      key: `paket:${o.id}`, kind: 'parcel', at: o.at, buyer: o.buyer, recipient: firstLine(o.recipientAddress),
+      key: `paket:${o.id}`, orderKey: o.cmOrderId ? `cm:${o.cmOrderId}` : undefined, kind: 'parcel', at: o.at, buyer: o.buyer, recipient: firstLine(o.recipientAddress),
       flag: countryFlag(getCountryCode(o.receiver?.country)) || flagOf(o.recipientAddress),
       productName: o.productName, status: o.status,
       payUrl: o.status === 'awaiting-pay' ? o.payUrl : undefined,
@@ -71,6 +71,13 @@ export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
       .map(s => ({ ...s, tracking: s.tracking.map(t => ({ ...t, ...tracker?.get(t.id) })) }));
     res.json({ shipments: open });
+  });
+
+  // Tracking numbers of one order, done or not (CM shipping page userscript)
+  router.get('/order/:orderKey', async (req, res) => {
+    const tracking = (await shipments()).filter(s => s.orderKey === req.params.orderKey).flatMap(s => s.tracking);
+    if (!tracking.length) return res.status(404).json({ error: 'No tracked shipment for this order' });
+    res.json({ tracking: tracking.map(t => ({ ...t, ...tracker?.get(t.id) })) });
   });
 
   router.post('/:key/done', async (req, res) => {
