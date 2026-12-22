@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CreditCard, ExternalLink, Inbox, RefreshCw } from 'lucide-react';
+import { ArrowUpCircle, CreditCard, ExternalLink, Inbox, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { IntakeOrder, fixAddress, getIntake, submitPaketCart } from '@/services/labelService';
+import { IntakeOrder, Upgrade, fixAddress, getIntake, submitPaketCart } from '@/services/labelService';
 import { useTranslation } from '@/hooks/useTranslation';
 import { cn } from '@/lib/utils';
 import { TrackingStatus } from '@/components/TrackingStatus';
@@ -72,7 +72,7 @@ function FixAddress({ order, onDone }: { order: IntakeOrder; onDone: () => void 
 }
 
 /** CM intake + Paket orders. Refreshes every 30 s while the tab is open (Radix unmounts inactive tabs). */
-export function IntakeView() {
+export function IntakeView({ onUpgrade }: { onUpgrade: (u: Upgrade) => void }) {
   const { t } = useTranslation();
   const [data, setData] = useState<{ dryRun: boolean; orders: IntakeOrder[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -214,6 +214,15 @@ export function IntakeView() {
               </div>
               <div className="sm:pl-[6.75rem]">
                 <OrderDetails order={o} />
+                {o.label && o.recipientAddress && (
+                  <Button variant="secondary" size="sm" className="mt-3" onClick={() => onUpgrade({
+                    labelId: o.label!.id, orderIds: o.label!.orderIds, refunded: o.label!.refunded,
+                    recipientAddress: o.recipientAddress!, productName: o.productName || '',
+                  })}>
+                    <ArrowUpCircle className="w-4 h-4 mr-2" />
+                    {t('order.upgrade')}
+                  </Button>
+                )}
                 {o.fixable && <FixAddress order={o} onDone={load} />}
               </div>
             </details>

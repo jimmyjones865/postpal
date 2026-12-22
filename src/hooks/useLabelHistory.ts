@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { StoredLabel, getLabels, deleteLabel, refundLabel, checkRefund } from '@/services/labelService';
+import { StoredLabel, getLabels, deleteLabel, refundLabel, checkRefund, linkOrders } from '@/services/labelService';
 
 export function useLabelHistory() {
   const [labels, setLabels] = useState<StoredLabel[]>([]);
@@ -45,6 +45,11 @@ export function useLabelHistory() {
     return updated;
   };
 
+  const link = async (id: string, orderIds: string) => {
+    const updated = await linkOrders(id, orderIds);
+    setLabels(prev => prev.map(l => (l.id === id ? updated : l)));
+  };
+
   const addLabel = (label: StoredLabel) => {
     setLabels(prev => [label, ...prev]);
   };
@@ -57,6 +62,7 @@ export function useLabelHistory() {
     removeLabel,
     refund,
     checkRefund: checkRefundState,
+    link,
     addLabel,
   };
 }

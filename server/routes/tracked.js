@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
-import { TRACK_URL as LETTER_TRACK_URL } from '../lib/cm-intake.js';
+import { TRACK_URL as LETTER_TRACK_URL, letterTrackId } from '../lib/tracking.js';
 import { TRACK_URL as PAKET_TRACK_URL } from '../lib/paket.js';
 import { readCmOrders } from './intake.js';
 import { parseAddress } from '../lib/european-address-parser.js';
@@ -19,10 +19,10 @@ export async function listShipments({ storagePath, storage, paket }) {
   const list = [];
   for (const [id, o] of Object.entries(cm)) {
     const label = o.status === 'bought' && o.tracked && o.labelId && labelById.get(o.labelId);
-    const trackId = label && (label.trackId || label.voucherId);
+    const trackId = label && !label.refund && letterTrackId(label);
     if (!trackId) continue;
     list.push({
-      key: `cm:${id}`, orderKey: `cm:${id}`, kind: 'letter', at: o.at, buyer: o.buyer, flag: flagOf(o.recipientAddress), recipient: firstLine(o.recipientAddress),
+      key: `cm:${id}`, orderKey: `cm:${id}`, kind: 'letter', at: o.at, linkedAt: label.linkedAt, buyer: o.buyer, flag: flagOf(o.recipientAddress), recipient: firstLine(o.recipientAddress),
       productName: o.productName, status: o.status,
       tracking: [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }],
     });
@@ -38,6 +38,9 @@ export async function listShipments({ storagePath, storage, paket }) {
   }
   return list;
 }
+
+// A label linked after the mark = new number, not at CM yet
+const isDone = (state, s) => state.done[s.key] && !(s.linkedAt > state.done[s.key]);
 
 /** Tracked shipments (CM tracked letters + all Paket orders) until marked done. State: tracked-done.json { since, done: { key: at } }. */
 export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
@@ -67,7 +70,7 @@ export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
   router.get('/', async (req, res) => {
     const [state, list] = await Promise.all([serial(loadState), shipments()]);
     const open = list
-      .filter(s => !state.done[s.key] && Date.parse(s.at) >= Date.parse(state.since))
+      .filter(s => !isDone(state, s) && Date.parse(s.at) >= Date.parse(state.since))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
       .map(s => ({ ...s, tracking: s.tracking.map(t => ({ ...t, ...tracker?.get(t.id) })) }));
     res.json({ shipments: open });

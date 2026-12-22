@@ -5,6 +5,10 @@ import path from 'path';
 import { logger } from './logger.js';
 import { berlinDay } from './config.js';
 
+export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
+/** DHL sends trackId only for international Einschreiben; domestic ones are tracked by voucherId. */
+export const letterTrackId = label => label.trackId || label.voucherId || null;
+
 const URL = 'https://api-eu.dhl.com/track/shipments?trackingNumber=';
 const TIMEOUT_MS = 30_000;
 const GAP_MS = 1100;

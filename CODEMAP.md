@@ -7,7 +7,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 ## Server (`server/`)
 - `index.js` — Express app: JSON body, `/api` router, `/products.json` (today's products via `tablesOn`), static frontend, SPA fallback, graceful shutdown.
 - `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, config, `GET/PATCH /settings`, parse-address; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status } }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders), `POST /ship/:orderId/address` (`cmIntake.fixAddress`).
-- `routes/labels.js` — list, `GET /:id/pdf` (`?print=1` → cropped), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), purchase (→ `lib/purchase.js`), recover by shopOrderId.
+- `routes/labels.js` — list, `GET /:id/pdf` (`?print=1` → cropped), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), `POST /:id/orders { orderIds }` (stored letter → its CM orders), purchase (→ `lib/purchase.js`; optional `orderIds`, `replaceLabelId` = refunded once the new label is stored), recover by shopOrderId.
 - `routes/wallet.js` — `POST /wallet/balance` (forces token refresh), `POST /wallet/charge` (Portokasse top-up via `lib/topups.js`).
 - `routes/paket.js` — `/api/paket`: products by country (`ALL` = DE+EU union for the hide list), orders (GET/POST manual), cart-id fallback, `GET /pay/:id`, `GET /pay-all` (303 to DHL or small Nord HTML page).
 - `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first. Tracking entries carry DHL status (below).
@@ -16,6 +16,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/settings.js` — UI-editable settings in `PDF_STORAGE_PATH/settings.json`; effective = override ?? env ?? default.
 - `lib/config.js` — sender/printer env vars, `envNum`, `berlinDay`.
 - `lib/purchase.js` — `buyLabel` (reserve shopOrderId → checkout → download → store) and `recoverLabel`; shared by UI route and CM intake.
+- `lib/order-labels.js` — which letter is on which CM order: `check` (before buying), `link` (label → orders: order state, `shipped` event, changed address, 🔁 note), `refundChanged`; `sync` = the order's postage at turbosales, recomputed from its labels.
 - `lib/dhl-api.js` — Internetmarke client: auth token cache, cart, checkout, retrieve, wallet charge, refund + refund state; 30 s timeout.
 - `lib/dhl-private-api.js` — DHL Parcel DE Private Shipping client: catalog + `catalogPrice`, `createCart`, `getCart`, `getLabel`.
 - `lib/paket.js` — DHL Paket orders (`paket-orders.json`): pay links, pay-all, paid-mail polling → label → print, daily unpaid reminder.
@@ -28,7 +29,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/discord.js` — webhook notices, never throws; `notify(text, { wait })` → message id, `editNotice(id, text)` (no time limit, edits don't ping).
 - `lib/outbox.js` — `createOutbox(file, send)`: file-backed outbox in the storage dir, saved first, sent in the background, removed once accepted, retried every 5 min; off without `SALES_URL`. Used by `sales.js` + `events.js`.
 - `lib/sales.js` — postage, fixed address, fee-table re-price ping (`pushReprice` → turbosales `POST /api/postage/reprice`) via outbox `sales-outbox.json`; each item alone: 404 / 5xx kept, other 4xx dropped with warn. Fee tables: `pingIfTablesChanged` (postage.js) hashes `loadTables()` at start + every 10 min vs `postage-tables.sha`. Sales come from intake.
-- `lib/events.js` — order events → turbosales `POST /api/events` (`SALES_URL`, off when unset), source `postpal`: `shipped` when a CM label is stored (`finishBought` letters, Paket label store; at = label `createdAt`, detail = tracking number: letters only when `tracked`, Paket `shipmentNumber`), `delivered` when the tracker first sees `statusCode` delivered (at = DHL `statusAt` verbatim, detail = tracking number; order via `trackingOrders(labels)`: label `cmOrderId` / `meta.cmOrderId`). Outbox `events-outbox.json` (outbox.js, chunks of 1000; `initEvents`). Never awaited by label buying; turbosales ignores re-sent events.
+- `lib/events.js` — order events → turbosales `POST /api/events` (`SALES_URL`, off when unset), source `postpal`: `shipped` when a CM label is stored (`finishBought` letters, Paket label store; at = label `createdAt`, detail = tracking number: letters only when `tracked`, Paket `shipmentNumber`), `delivered` when the tracker first sees `statusCode` delivered (at = DHL `statusAt` verbatim, detail = tracking number; orders via `trackingOrders(labels)` / `orderIdsOf`: label `cmOrderIds` / `cmOrderId` / `meta.cmOrderId`). Outbox `events-outbox.json` (outbox.js, chunks of 1000; `initEvents`). Never awaited by label buying; turbosales ignores re-sent events.
 - `lib/mail-archive.js` — mark handled DHL mails read + move to archive folder (CM mails: intake).
 - `lib/topups.js` — top-up limits + ledger `topups.json`, shared by UI and auto top-up.
 - `lib/print-label.js` — `printStoredLabel`: crop → media size → rotate → CUPS; `printWithSettings` uses `settings.json` printer values.
@@ -54,7 +55,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `components/AddressInput.tsx` — raw address textarea, print/download toggle, Ctrl+Enter.
 - `components/ParsedAddressEditor.tsx` — debounced parse → editable fields that rewrite the raw text.
 - `components/LabelResult.tsx` — last purchase: recipient preview, reprint/download, copy ID.
-- `components/LabelHistory.tsx` — stored labels: tracking link, download, print, refund (status + manual check button in the row), delete.
+- `components/LabelHistory.tsx` — stored labels: tracking link, download, print, refund (status + manual check button in the row), delete, Upgrade shipping (opens Create with address + order, `Upgrade`), link to CM order(s).
 - `components/ProductSelector.tsx` — letter product grid + DHL Paket section with optional recipient email; `hiddenProducts` hides letters and Paket (`paket:<id>[.<insurance>]`).
 - `components/IntakeView.tsx` — Intake tab: open pay links, pay-all, recent CM + Paket orders (tracking link + DHL status pill); skipped CM order with mail data (`fixable`) → Fix address textarea (400 reason inline); 30 s refresh. Manual order (lost ship mail): intake's page.
 - `components/TrackingStatus.tsx` — DHL status pill (translated `statusCode`, colour) + `statusAt`; DHL text on hover, inline with `detail`. Used by Tracked + Intake.
@@ -111,6 +112,13 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - Discord `allowed_mentions` off: buyer text is posted verbatim.
 - Postage push (`lib/sales.js`): letter postage (`postageEur` = `products.json` cost, kept in the order record for recovery) on `bought`; Paket postage (`paketPostageEur`: `item.price`; price 0 on `PAK02` = coupon-paid → `intake.paketCouponEur`, env `PAKET_COUPON_EUR`, default 6.09; 0 on any other product → warn, not sent) when the label is stored.
 - `cm-shipping.json` Paket keys are per destination (ISO3 beats `EU`) because costs collide across countries (EU Päckchen M = DE PAK10 = 11.49). Paket match wins over a letter code; unlisted cost = no label.
+
+### Replaced labels (`lib/order-labels.js`)
+- Letters only. An order's postage = sum of its letters not refunded or refund `rejected`; a letter for several orders counts for its first one, the others get 0. So refund only → 0, declined refund → cost back, failed refund after an upgrade → both. Label price = `postageEur` (stored at purchase), older labels: product table of the label's day.
+- Upgrade: check → buy → link → refund old → postage. Failed buy = old label untouched; failed refund / link = reported, label kept (`refundError` / `linkError`).
+- Linkable order states: `bought`, `skipped`, `failed`, `dry-run`, `check-manually`; others may still get a paid label. Name and last address line both different from the order's label → refused (typo guard), not for the replaced label's own orders.
+- `cm-orders.json` `labelId` = the current label: Tracked tab, tracker, userscript and intake's nag follow it; a refunded label is not tracked. Tracked `done` older than the label's `linkedAt` doesn't count (new number not at CM yet).
+- turbosales shows the newest `shipped` event's number: a label bought before the one it replaces is sent as 1 s after it. Tracked → untracked still shows the old number there.
 
 ### Tracking
 - Key = `DHL_PAKET_API_KEY` (prod, also in Paket sandbox mode); unset → tracker off, routes unchanged.

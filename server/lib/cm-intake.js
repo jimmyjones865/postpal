@@ -16,6 +16,7 @@ import { notify } from './discord.js';
 import { pushPostage, pushAddress } from './sales.js';
 import { pushEvents } from './events.js';
 import { plzCityWarning } from './plz-check.js';
+import { TRACK_URL, letterTrackId } from './tracking.js';
 import { archiveFolderFromEnv } from './mail-archive.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
 import { pakProductName } from './paket.js';
@@ -33,7 +34,6 @@ const RECOVER_AFTER_MS = 60_000;
 const WAITING = new Set(['received', 'retry', 'queued']);
 // Carried from one status to the next: a retry order is processed again from them (queued = held by the old print window, goes out like received)
 const KEEP = ['buyer', 'mail', 'soldPosted', 'manual', 'receivedAt', 'notes'];
-export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
 
 let stopping = false;
 let current = Promise.resolve();
@@ -299,8 +299,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   async function finishBought(orderId, base, { label, newBalance }, what) {
     await record(orderId, 'bought', { ...base, labelId: label.id });
     pushPostage(orderId, base.postageEur, base.productName);
-    // DHL sends trackId only for international Einschreiben; domestic ones are tracked by voucherId
-    const trackId = base.tracked && (label.trackId || label.voucherId);
+    const trackId = base.tracked && letterTrackId(label);
     pushEvents([{ orderKey: `cm:${orderId}`, kind: 'shipped', at: label.createdAt, ...(trackId && { detail: trackId }) }]);
     const balance = newBalance != null ? `, balance ${(newBalance / 100).toFixed(2)} €` : '';
     const p = await printWithSettings(storage, settings, label.id).catch(err => ({ success: false, error: err.message }));
@@ -560,6 +559,13 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       logger.error('[CM] Intake start failed:', err.message);
     });
 
+  /** Order state for order-labels.js, serialized with purchase passes; fn({ orders, tell, save }). */
+  async function editOrders(fn) {
+    await ready;
+    if (!state || stopping) throw new Error('CM intake not running');
+    return exclusive(() => fn({ orders: state.orders, tell, save: saveState }));
+  }
+
   // pollNow: tests
-  return { ship, fixAddress, pollNow: () => poll() };
+  return { ship, fixAddress, editOrders, pollNow: () => poll() };
 }

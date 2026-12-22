@@ -1,7 +1,8 @@
 import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
-import { TRACK_URL as LETTER_TRACK_URL } from '../lib/cm-intake.js';
+import { TRACK_URL as LETTER_TRACK_URL, letterTrackId } from '../lib/tracking.js';
+import { orderIdsOf } from '../lib/events.js';
 import { TRACK_URL as PAKET_TRACK_URL } from '../lib/paket.js';
 
 // Discord item block ("\n```\n…\n```") → plain lines
@@ -39,10 +40,11 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
 
     const orders = Object.entries(cm).map(([id, o]) => {
       const label = o.labelId && labelById.get(o.labelId);
-      const trackId = o.tracked && label && (label.trackId || label.voucherId);
+      const trackId = o.tracked && label && !label.refund && letterTrackId(label);
       return {
         id, source: 'cm', at: o.at, status: o.status, buyer: o.buyer, summary: o.summary,
         productName: o.productName, recipientAddress: o.recipientAddress, items: itemLines(o.itemList),
+        label: label && { id: label.id, orderIds: orderIdsOf(label), refunded: Boolean(label.refund) } || undefined,
         note: o.reason || o.error,
         fixable: o.status === 'skipped' && Boolean(o.mail) || undefined,
         tracking: trackId ? [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }] : [],

@@ -7,6 +7,7 @@ import { createDhlClient } from '../lib/dhl-api.js';
 import { createLabelsRouter } from './labels.js';
 import { createWalletRouter } from './wallet.js';
 import { startCmIntake } from '../lib/cm-intake.js';
+import { createOrderLabels } from '../lib/order-labels.js';
 import { createTopupLedger } from '../lib/topups.js';
 import { createPakClient, pakConfigFromEnv } from '../lib/dhl-private-api.js';
 import { createPaketService } from '../lib/paket.js';
@@ -63,10 +64,16 @@ export function createApiRouter() {
     };
   }
 
+  let cmIntake;
+
   /* ==================== Mount sub-routers ==================== */
 
   // Labels: CRUD + purchase
-  router.use('/labels', createLabelsRouter(storage, dhlClient, getCredentials, print));
+  const orderLabels = createOrderLabels({
+    storage,
+    editOrders: fn => { if (!cmIntake) throw new Error('CM intake starting'); return cmIntake.editOrders(fn); },
+  });
+  router.use('/labels', createLabelsRouter(storage, dhlClient, getCredentials, print, orderLabels));
 
   router.use('/paket', createPaketRouter(paket));
   // turbosales: { orders: [{ feeCents, date, country }] } → { estimates: [{ cents, product } | null] }, same order
@@ -76,7 +83,6 @@ export function createApiRouter() {
     const tables = await loadTables();
     res.json({ estimates: orders.map(o => estimatePostage(o ?? {}, tables)) });
   });
-  let cmIntake;
   // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
   initEvents(PDF_STORAGE_PATH);
   initSales(PDF_STORAGE_PATH);
@@ -93,8 +99,8 @@ export function createApiRouter() {
     apiKey: process.env.DHL_PAKET_API_KEY,
     listIds: async () => (await listShipments({ storagePath: PDF_STORAGE_PATH, storage, paket })).flatMap(s => s.tracking.map(t => t.id)),
     onDelivered: async (id, s) => {
-      const orderKey = trackingOrders(await storage.getAllLabels()).get(id);
-      if (orderKey && s.statusAt) pushEvents([{ orderKey, kind: 'delivered', at: s.statusAt, detail: id }]);
+      const orderKeys = trackingOrders(await storage.getAllLabels()).get(id) ?? [];
+      if (s.statusAt) pushEvents(orderKeys.map(orderKey => ({ orderKey, kind: 'delivered', at: s.statusAt, detail: id })));
     },
   }) : null;
   router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, tracker }));

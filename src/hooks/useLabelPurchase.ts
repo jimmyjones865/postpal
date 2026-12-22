@@ -5,7 +5,7 @@ import { ParsedAddress } from '@/lib/address';
 import { PrintMode } from '@/components/AddressInput';
 import { validateAddress } from '@/lib/addressValidation';
 import { getCountryCode } from '@/lib/countryCodes';
-import { StoredLabel, purchaseLabel, recoverLabel, printLabel, downloadLabel } from '@/services/labelService';
+import { OrderLink, StoredLabel, purchaseLabel, recoverLabel, printLabel, downloadLabel } from '@/services/labelService';
 import { useTranslation } from '@/hooks/useTranslation';
 
 interface PurchaseParams {
@@ -13,6 +13,7 @@ interface PurchaseParams {
   selectedProduct: string | null;
   printMode: PrintMode;
   walletBalance: number | null;
+  orderLink: OrderLink;
   onSelectProduct: (code: string | null) => void;
   onBalanceUpdate: (balance: number) => void;
   onLabelSaved: (label: StoredLabel) => void;
@@ -45,11 +46,17 @@ export function useLabelPurchase(
     setTrackId(label.trackId || null);
   };
 
+  const warnLink = (r: { refundError?: string; linkError?: string }) => {
+    if (r.linkError) toast.error(t('order.linkFailed'), { description: r.linkError, duration: Infinity });
+    if (r.refundError) toast.error(t('order.refundFailed'), { description: r.refundError, duration: Infinity });
+  };
+
   /** Looks up an unclear purchase by shopOrderId; found → stored like a normal purchase. */
   const retrieve = async (params: Parameters<typeof recoverLabel>[0], onLabelSaved: (label: StoredLabel) => void) => {
     const result = await recoverLabel(params);
     if (result.success && result.label) {
       showLabel(result.label, onLabelSaved);
+      warnLink(result);
       toast.success(t('toast.labelRetrieved'), { description: t('toast.labelRetrievedDesc', { order: params.shopOrderId }) });
     } else if (result.notFound) {
       toast.error(t('toast.notBought'), { description: t('toast.notBoughtDesc', { order: params.shopOrderId }), duration: Infinity });
@@ -67,6 +74,7 @@ export function useLabelPurchase(
     selectedProduct,
     printMode,
     walletBalance,
+    orderLink,
     onSelectProduct,
     onBalanceUpdate,
     onLabelSaved,
@@ -152,6 +160,7 @@ export function useLabelPurchase(
         priceInCents: productCostInCents,
         pageFormatId: config.printerConfig.paperFormatId,
         recipientAddress,
+        ...orderLink,
       });
 
       if (purchaseData.newBalance !== undefined) {
@@ -171,7 +180,9 @@ export function useLabelPurchase(
               shopOrderId: purchaseData.shopOrderId!,
               productCode: productToUse!,
               productName: product?.name || productToUse!,
+              priceInCents: productCostInCents,
               recipientAddress,
+              ...orderLink,
             }, onLabelSaved),
           } : undefined,
         });
@@ -179,6 +190,7 @@ export function useLabelPurchase(
       }
 
       showLabel(purchaseData.label, onLabelSaved);
+      warnLink(purchaseData);
       const savedLabel = purchaseData.label;
 
       if (printMode === 'print' && config.printerConfig.enableDirectPrint && config.printerConfig.cupsUrl) {

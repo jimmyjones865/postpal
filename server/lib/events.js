@@ -23,13 +23,16 @@ export const pushEvents = events => outbox.add(events.map(e => ({ ...e, source: 
 /** Sends the outbox (chunks of 1000); → number sent. Never throws. */
 export const flushEvents = () => outbox.flush();
 
-/** Labels → Map tracking number → order key, for labels bought for a CM order (letter: cmOrderId, Paket: meta). */
+/** CM order ids a label is for; several = one letter, the first carries the postage. */
+export const orderIdsOf = l => l.cmOrderIds ?? [l.cmOrderId ?? l.meta?.cmOrderId].filter(Boolean);
+
+/** Labels → Map tracking number → order keys, for labels of CM orders. */
 export function trackingOrders(labels) {
   const map = new Map();
   for (const l of labels) {
-    const id = l.cmOrderId ?? l.meta?.cmOrderId;
+    const ids = orderIdsOf(l);
     const track = l.trackId || l.voucherId;
-    if (id && track) map.set(track, `cm:${id}`);
+    if (ids.length && track) map.set(track, ids.map(id => `cm:${id}`));
   }
   return map;
 }

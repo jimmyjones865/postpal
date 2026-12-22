@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { History, Printer, Trash2, RefreshCw, Calendar, Package, Copy, ExternalLink, Undo2 } from 'lucide-react';
+import { History, Printer, Trash2, RefreshCw, Calendar, Package, Copy, ExternalLink, Undo2, ArrowUpCircle, Link2 } from 'lucide-react';
 import { copyToClipboard } from '@/lib/clipboard';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { StoredLabel, printLabel, getLabelPdfUrl } from '@/services/labelService';
+import { Input } from '@/components/ui/input';
+import { StoredLabel, Upgrade, orderIdsOf, printLabel, getLabelPdfUrl } from '@/services/labelService';
 import { PrinterConfig } from '@/types/shipping';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -26,17 +27,52 @@ interface LabelHistoryProps {
   onDelete: (id: string) => Promise<void>;
   onRefund: (id: string) => Promise<void>;
   onCheckRefund: (id: string) => Promise<StoredLabel>;
+  onLink: (id: string, orderIds: string) => Promise<void>;
+  onUpgrade: (u: Upgrade) => void;
   printerConfig: PrinterConfig;
   trackedCodes: Set<string>;
 }
 
-export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, onRefund, onCheckRefund, printerConfig, trackedCodes }: LabelHistoryProps) {
+/** CM order numbers of a stored letter; server checks the buyer, reason shown inline. */
+function LinkForm({ label, onLink, onDone }: { label: StoredLabel; onLink: LabelHistoryProps['onLink']; onDone: () => void }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(orderIdsOf(label).join(', '));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await onLink(label.id, text);
+      toast.success(t('order.linked'));
+      onDone();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={send} className="space-y-1">
+      <div className="flex gap-2 max-w-sm">
+        <Input value={text} onChange={e => setText(e.target.value)} aria-label={t('order.field')} placeholder="1321572540" className="h-9 font-mono" autoFocus />
+        <Button size="sm" className="h-9" disabled={busy || !text.trim()}>{t('order.link')}</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t('order.field')}</p>
+      {problem && <p className="text-xs text-destructive">{problem}</p>}
+    </form>
+  );
+}
+
+export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, onRefund, onCheckRefund, onLink, onUpgrade, printerConfig, trackedCodes }: LabelHistoryProps) {
   const { t } = useTranslation();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [refundingId, setRefundingId] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'refund' | 'delete'; label: StoredLabel } | null>(null);
+  const [linkingId, setLinkingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const handlePrint = async (label: StoredLabel) => {
@@ -154,9 +190,10 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground mb-1">
                     <Package className="w-3 h-3" />
                     <span className="font-medium">{label.productName}</span>
+                    {orderIdsOf(label).length > 0 && <span className="font-mono">· CM {orderIdsOf(label).join(', ')}</span>}
                     {label.refund?.state === 'refunded' && <span className="text-accent-foreground">· {t('history.refunded')}</span>}
                     {label.refund?.state === 'rejected' && <span className="text-destructive">· {t('history.refundRejected')}</span>}
                     {label.refund && (!label.refund.state || label.refund.state === 'open') && (
@@ -181,7 +218,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                 </div>
               </div>
               
-              <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 border-t border-border/50">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground pt-1 border-t border-border/50">
                 <div className="flex items-center gap-2">
                   <div className="flex items-center gap-1">
                     <Calendar className="w-3 h-3" />
@@ -220,7 +257,33 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                   )}
                 </div>
                 
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center justify-end gap-1">
+                  {label.provider !== 'dhl-paket' && orderIdsOf(label).length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      onClick={() => onUpgrade({
+                        labelId: label.id, orderIds: orderIdsOf(label), refunded: !!label.refund,
+                        recipientAddress: label.recipientAddress, productName: label.productName,
+                      })}
+                    >
+                      <ArrowUpCircle className="w-3 h-3 mr-1" />
+                      {t('order.upgrade')}
+                    </Button>
+                  )}
+                  {label.provider !== 'dhl-paket' && (!label.refund || label.refund.state === 'rejected') && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      onClick={() => setLinkingId(linkingId === label.id ? null : label.id)}
+                      title={t('order.linkTitle')}
+                      aria-label={t('order.linkTitle')}
+                    >
+                      <Link2 className="w-3 h-3" />
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -263,6 +326,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                   )}
                 </div>
               </div>
+              {linkingId === label.id && <LinkForm label={label} onLink={onLink} onDone={() => setLinkingId(null)} />}
             </div>
           ))}
         </div>

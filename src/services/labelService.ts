@@ -25,7 +25,29 @@ export interface StoredLabel {
   trackId?: string;
   createdAt: string;
   provider?: 'dhl-paket';
+  cmOrderId?: string;
+  /** One letter for several orders: the first carries the postage */
+  cmOrderIds?: string[];
   refund?: { shopRetoureId: string; retoureTransactionId: string; requestedAt: string; state?: 'open' | 'refunded' | 'rejected'; checkedAt?: string };
+}
+
+export const orderIdsOf = (l: StoredLabel) => l.cmOrderIds ?? (l.cmOrderId ? [l.cmOrderId] : []);
+
+/** Order's letter to be replaced: Create opens with its address + orders */
+export interface Upgrade {
+  labelId: string;
+  orderIds: string[];
+  recipientAddress: string;
+  productName: string;
+  /** Already refunded: only the new label is bought */
+  refunded: boolean;
+}
+
+/** Order link sent with a purchase */
+export interface OrderLink {
+  orderIds?: string;
+  /** Refunded once the new label is stored */
+  replaceLabelId?: string;
 }
 
 interface DhlAddress {
@@ -39,7 +61,7 @@ interface DhlAddress {
   country: string;
 }
 
-export interface PurchaseParams {
+export interface PurchaseParams extends OrderLink {
   sender: DhlAddress;
   receiver: DhlAddress;
   productCode: string;
@@ -62,6 +84,9 @@ export interface PurchaseResult {
   newBalance?: number;
   error?: string;
   details?: string;
+  /** Bought, but the old label wasn't refunded / the order wasn't linked */
+  refundError?: string;
+  linkError?: string;
 }
 
 async function postLabel(path: string, body: unknown): Promise<PurchaseResult> {
@@ -80,7 +105,7 @@ async function postLabel(path: string, body: unknown): Promise<PurchaseResult> {
       newBalance: data.newBalance
     };
   }
-  return { success: true, label: data.label, newBalance: data.newBalance };
+  return { success: true, label: data.label, newBalance: data.newBalance, refundError: data.refundError, linkError: data.linkError };
 }
 
 /**
@@ -91,8 +116,13 @@ export function purchaseLabel(params: PurchaseParams): Promise<PurchaseResult> {
 }
 
 /** Fetches and stores the label of an earlier checkout whose outcome was unclear. */
-export function recoverLabel(params: { shopOrderId: string; productCode: string; productName: string; recipientAddress: string }): Promise<PurchaseResult> {
+export function recoverLabel(params: { shopOrderId: string; productCode: string; productName: string; priceInCents?: number; recipientAddress: string } & OrderLink): Promise<PurchaseResult> {
   return postLabel('recover', params);
+}
+
+/** Stored letter → the CM orders it is for. */
+export async function linkOrders(id: string, orderIds: string): Promise<StoredLabel> {
+  return (await json<{ label: StoredLabel }>(await post(`/labels/${id}/orders`, { orderIds }))).label;
 }
 
 export async function getLabels(): Promise<StoredLabel[]> {
@@ -207,6 +237,8 @@ export interface IntakeOrder {
   buyer?: string;
   summary?: string;
   productName?: string;
+  /** The order's letter */
+  label?: { id: string; orderIds: string[]; refunded: boolean };
   recipientAddress?: string;
   items: string[];
   note?: string;

@@ -204,5 +204,15 @@
   "intake.fixAddressHint": "Eine Zeile pro Adresszeile, wie auf dem Label. Gleiche Prüfung wie bei der Mail; die Bestellung bleibt mit CM verknüpft.",
   "intake.fixAddressSend": "Prüfen und senden",
   "intake.fixAddressDone": "Adresse angenommen, Bestellung läuft erneut",
-  "intake.fixAddressFailed": "Weiterhin nicht angenommen"
+  "intake.fixAddressFailed": "Weiterhin nicht angenommen",
+  "order.field": "CM-Bestellnr. (mehrere in einem Brief: Komma, die erste trägt das Porto)",
+  "order.upgrade": "Versand upgraden",
+  "order.replaces": "Ersetzt {product}: wird erstattet, sobald das neue Label gekauft ist.",
+  "order.replacesRefunded": "Ersetzt {product} (schon erstattet).",
+  "order.link": "Zuordnen",
+  "order.linkTitle": "CM-Bestellung zuordnen",
+  "order.linked": "Label zugeordnet, Porto + Nummer aktualisiert",
+  "order.lettersOnly": "CM-Zuordnung nur für Briefe, nicht für DHL Paket",
+  "order.linkFailed": "Label gekauft, aber nicht zugeordnet: im Verlauf zuordnen",
+  "order.refundFailed": "Neues Label gekauft, altes nicht erstattet: im Verlauf erstatten"
 }

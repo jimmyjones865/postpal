@@ -37,12 +37,13 @@ test('events: saved first, sent in the background, kept while turbosales fails, 
   assert.deepEqual(await outbox(), []);
 });
 
-test('trackingOrders: letter cmOrderId or Paket meta, by trackId else voucherId; unlinked labels left out', () => {
+test('trackingOrders: letter cmOrderId or Paket meta, by trackId else voucherId; one letter for several orders; unlinked labels left out', () => {
   const m = trackingOrders([
     { cmOrderId: '1', voucherId: 'V1' },
     { cmOrderId: '2', trackId: 'RQ2DE', voucherId: 'V2' },
     { meta: { cmOrderId: '3' }, trackId: '3580' },
+    { cmOrderId: '4', cmOrderIds: ['4', '5'], voucherId: 'V4' },
     { trackId: 'X' },
   ]);
-  assert.deepEqual([...m], [['V1', 'cm:1'], ['RQ2DE', 'cm:2'], ['3580', 'cm:3']]);
+  assert.deepEqual([...m], [['V1', ['cm:1']], ['RQ2DE', ['cm:2']], ['3580', ['cm:3']], ['V4', ['cm:4', 'cm:5']]]);
 });

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, History, Inbox, Mail, Settings, Truck } from 'lucide-react';
+import { AlertCircle, History, Inbox, Mail, Settings, Truck, X } from 'lucide-react';
 import { useConfig } from '@/hooks/useConfig';
 import { useProducts } from '@/hooks/useProducts';
 import { useLabelHistory } from '@/hooks/useLabelHistory';
@@ -16,6 +16,9 @@ import { ParsedAddressEditor } from '@/components/ParsedAddressEditor';
 import { WalletBalance } from '@/components/WalletBalance';
 import { validateAddress } from '@/lib/addressValidation';
 import { ParsedAddress, emptyAddress } from '@/lib/address';
+import { Input } from '@/components/ui/input';
+import { StoredLabel, Upgrade } from '@/services/labelService';
+import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/hooks/useTranslation';
 
@@ -46,6 +49,7 @@ const Index = () => {
     removeLabel,
     refund: refundLabel,
     checkRefund,
+    link: linkLabel,
     addLabel
   } = useLabelHistory();
   const trackedCodes = useMemo(() => new Set(products.filter(p => p.tracked).map(p => p.code)), [products]);
@@ -54,6 +58,28 @@ const Index = () => {
   const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [printMode, setPrintMode] = useState<PrintMode>('print');
+
+  const [tab, setTab] = useState('create');
+  const [orderIds, setOrderIds] = useState('');
+  const [upgrade, setUpgrade] = useState<Upgrade | null>(null);
+
+  const startUpgrade = (u: Upgrade) => {
+    setUpgrade(u);
+    setOrderIds(u.orderIds.join(', '));
+    setRecipientAddress(u.recipientAddress);
+    setSelectedProduct(null);
+    setTab('create');
+  };
+  const endUpgrade = () => {
+    setUpgrade(null);
+    setOrderIds('');
+  };
+  const handleLabelSaved = (label: StoredLabel) => {
+    addLabel(label);
+    endUpgrade();
+    // The replaced label changed too
+    if (upgrade) refreshLabels();
+  };
 
   const { purchasedLabelId, voucherId, trackId, isPrinting, purchase } = useLabelPurchase(
     config!, products, isConfigured, recipientAddress
@@ -68,6 +94,10 @@ const Index = () => {
 
   const handlePrint = async () => {
     if (paketSelected) {
+      if (orderIds.trim()) {
+        toast.error(t('order.lettersOnly'));
+        return;
+      }
       if (await paket.order(selectedProduct!, parsedRecipient, recipientAddress, paketEmail)) {
         setSelectedProduct(null);
         setPaketEmail('');
@@ -79,9 +109,10 @@ const Index = () => {
     selectedProduct,
     printMode,
     walletBalance,
+    orderLink: { orderIds, replaceLabelId: upgrade?.labelId },
     onSelectProduct: setSelectedProduct,
     onBalanceUpdate: setWalletBalance,
-    onLabelSaved: addLabel,
+    onLabelSaved: handleLabelSaved,
   });
   };
   if (!isLoaded || !config || !defaults || productsLoading) {
@@ -113,7 +144,7 @@ const Index = () => {
       </header>
 
       <main className="max-w-7xl mx-auto p-4 sm:p-6">
-        <Tabs defaultValue="create" className="w-full">
+        <Tabs value={tab} onValueChange={setTab} className="w-full">
           <TabsList className="grid w-full max-w-3xl grid-cols-5 mb-6">
             <TabsTrigger className="text-xs sm:text-sm px-1" value="create">
               <Mail className="hidden sm:block w-4 h-4 mr-2" />
@@ -145,6 +176,16 @@ const Index = () => {
               <div className="bg-card border border-border rounded-lg p-4">
                 <h3 className="text-sm font-medium mb-3">{t('address.pasteAddress')}</h3>
                 <AddressInput value={recipientAddress} onChange={setRecipientAddress} onPrint={handlePrint} isPrinting={isPrinting || paket.isOrdering} canPrint={canPrint} paket={paketSelected} printMode={printMode} onPrintModeChange={setPrintMode} />
+                <label className="block mt-4 text-xs text-muted-foreground">
+                  {t('order.field')}
+                  <Input value={orderIds} onChange={e => setOrderIds(e.target.value)} readOnly={!!upgrade} placeholder="1321572540" inputMode="text" className="mt-1 font-mono" />
+                </label>
+                {upgrade && <div className="mt-2 flex items-center gap-2 text-xs text-[#ebcb8b]">
+                    <span className="flex-1">{t(upgrade.refunded ? 'order.replacesRefunded' : 'order.replaces', { product: upgrade.productName })}</span>
+                    <button type="button" className="p-2 hover:text-foreground" onClick={endUpgrade} title={t('history.cancel')} aria-label={t('history.cancel')}>
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>}
               </div>
 
               {/* Address lines panel - always visible */}
@@ -170,7 +211,7 @@ const Index = () => {
                 <History className="w-4 h-4 text-primary" />
                 <h2 className="font-semibold text-sm">{t('history.printHistory')}</h2>
               </div>
-              <LabelHistory labels={labels} isLoading={labelsLoading} error={labelsError} onRefresh={refreshLabels} onDelete={removeLabel} onRefund={refundLabel} onCheckRefund={checkRefund} printerConfig={config.printerConfig} trackedCodes={trackedCodes} />
+              <LabelHistory labels={labels} isLoading={labelsLoading} error={labelsError} onRefresh={refreshLabels} onDelete={removeLabel} onRefund={refundLabel} onCheckRefund={checkRefund} onLink={linkLabel} onUpgrade={startUpgrade} printerConfig={config.printerConfig} trackedCodes={trackedCodes} />
             </div>
           </TabsContent>
           
@@ -179,7 +220,7 @@ const Index = () => {
           </TabsContent>
 
           <TabsContent value="intake">
-            <IntakeView />
+            <IntakeView onUpgrade={startUpgrade} />
           </TabsContent>
 
           <TabsContent value="settings">

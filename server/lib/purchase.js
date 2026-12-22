@@ -18,7 +18,7 @@ async function fetchDhlPdf(url) {
 }
 
 /** Paid cart → stored label. On failure the label stays retrievable via shopOrderId. */
-async function storeLabel(storage, cart, shopOrderId, { recipientAddress, productCode, productName, meta = {} }) {
+async function storeLabel(storage, cart, shopOrderId, { recipientAddress, productCode, productName, priceInCents, meta = {} }) {
   try {
     const label = await storage.saveLabel(await fetchDhlPdf(cart.pdfUrl), {
       recipientAddress,
@@ -27,6 +27,7 @@ async function storeLabel(storage, cart, shopOrderId, { recipientAddress, produc
       voucherId: cart.voucherId,
       trackId: cart.trackId,
       shopOrderId,
+      ...(typeof priceInCents === 'number' && { postageEur: priceInCents / 100 }),
       ...meta
     });
     return { success: true, label, newBalance: cart.newBalance };
@@ -48,7 +49,7 @@ async function storeLabel(storage, cart, shopOrderId, { recipientAddress, produc
  * Fetches and stores the label of an earlier checkout by shopOrderId.
  * Returns buyLabel-style results; { success: false, notFound: true } = DHL has no such order (not bought).
  */
-export async function recoverLabel({ storage, dhlClient, credentials }, { shopOrderId, recipientAddress, productCode, productName, meta }) {
+export async function recoverLabel({ storage, dhlClient, credentials }, { shopOrderId, recipientAddress, productCode, productName, priceInCents, meta }) {
   const existing = (await storage.getAllLabels()).find(l => l.shopOrderId === shopOrderId);
   if (existing) return { success: true, label: existing };
 
@@ -61,7 +62,7 @@ export async function recoverLabel({ storage, dhlClient, credentials }, { shopOr
     return { success: false, status: cart.status || 502, shopOrderId, error: `Lookup of order ${shopOrderId} failed`, details: cart.details };
   }
   logger.info(`[Purchase] Recovered order ${shopOrderId}`);
-  return storeLabel(storage, cart, shopOrderId, { recipientAddress, productCode, productName, meta });
+  return storeLabel(storage, cart, shopOrderId, { recipientAddress, productCode, productName, priceInCents, meta });
 }
 
 /**
@@ -93,7 +94,7 @@ export async function buyLabel(ctx, { sender, receiver, productCode, productName
     priceInCents,
     pageFormatId: parseInt(pageFormatId)
   });
-  const info = { recipientAddress, productCode, productName, meta };
+  const info = { recipientAddress, productCode, productName, priceInCents, meta };
 
   let result;
   try {

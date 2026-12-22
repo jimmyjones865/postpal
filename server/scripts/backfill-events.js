@@ -5,7 +5,7 @@
 // Run: docker exec postpal node scripts/backfill-events.js [--dry]
 import fs from 'fs/promises';
 import path from 'path';
-import { trackingOrders } from '../lib/events.js';
+import { orderIdsOf, trackingOrders } from '../lib/events.js';
 
 const dir = process.env.PDF_STORAGE_PATH || '/data/labels';
 const dry = process.argv.includes('--dry');
@@ -18,19 +18,19 @@ const tracking = await read(path.join(dir, 'tracking.json')).catch(() => ({ ship
 const events = [];
 const stats = { labels: labels.length, unlinked: 0, shipped: 0, tracked: 0, delivered: 0, deliveredUnlinked: 0 };
 for (const l of labels) {
-  const id = l.cmOrderId ?? l.meta?.cmOrderId;
-  if (!id) { stats.unlinked++; continue; }
+  const ids = orderIdsOf(l);
+  if (!ids.length) { stats.unlinked++; continue; }
   const track = l.provider === 'dhl-paket' || tracked.has(l.productCode) ? l.trackId || l.voucherId : null;
-  events.push({ orderKey: `cm:${id}`, kind: 'shipped', at: l.createdAt, source: 'postpal', ...(track && { detail: track }) });
+  for (const id of ids) events.push({ orderKey: `cm:${id}`, kind: 'shipped', at: l.createdAt, source: 'postpal', ...(track && { detail: track }) });
   stats.shipped++;
   if (track) stats.tracked++;
 }
 const orders = trackingOrders(labels);
 for (const [track, s] of Object.entries(tracking.shipments)) {
   if (s.statusCode !== 'delivered' || !s.statusAt) continue;
-  const orderKey = orders.get(track);
-  if (!orderKey) { stats.deliveredUnlinked++; continue; }
-  events.push({ orderKey, kind: 'delivered', at: s.statusAt, source: 'postpal', detail: track });
+  const keys = orders.get(track);
+  if (!keys) { stats.deliveredUnlinked++; continue; }
+  for (const orderKey of keys) events.push({ orderKey, kind: 'delivered', at: s.statusAt, source: 'postpal', detail: track });
   stats.delivered++;
 }
 if (!dry) {
