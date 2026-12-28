@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, Home, Globe, Package } from 'lucide-react';
 import { ShippingProduct } from '@/types/shipping';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 
 interface ProductSelectorProps {
   products: ShippingProduct[];
@@ -40,7 +40,6 @@ export function ProductSelector({
   paketEmail,
   onPaketEmailChange,
 }: ProductSelectorProps) {
-  const { t } = useTranslation();
   const [showOther, setShowOther] = useState(false);
   
   // Products NOT in the list are shown as main products

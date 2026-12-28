@@ -6,6 +6,7 @@ import { TRACK_URL as PAKET_TRACK_URL } from '../lib/paket.js';
 import { readCmOrders } from './intake.js';
 import { parseAddress } from '../lib/european-address-parser.js';
 import { getCountryCode, countryFlag } from '../lib/country-codes.js';
+import { writeJson } from '../lib/json-file.js';
 
 // First use starts the list this far back; older shipments count as done
 const START_BACK_MS = 3 * 86_400_000;
@@ -59,10 +60,7 @@ export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
     }
   }
 
-  async function saveState(state) {
-    await fs.writeFile(file + '.tmp', JSON.stringify(state, null, 2));
-    await fs.rename(file + '.tmp', file);
-  }
+  const saveState = state => writeJson(file, state);
 
   const serial = fn => (queue = queue.then(fn, fn));
   const shipments = () => listShipments({ storagePath, storage, paket });

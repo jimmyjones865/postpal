@@ -3,6 +3,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { logger } from './logger.js';
+import { writeJson } from './json-file.js';
 
 const RETRY_MS = 5 * 60_000;
 
@@ -21,10 +22,7 @@ export function createOutbox(fileName, send, tag) {
       return [];
     }
   }
-  async function save(list) {
-    await fs.writeFile(file + '.tmp', JSON.stringify(list));
-    await fs.rename(file + '.tmp', file);
-  }
+  const save = list => writeJson(file, list);
 
   function flush() {
     if (!on()) return Promise.resolve(0);

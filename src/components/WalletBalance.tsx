@@ -3,7 +3,7 @@ import { Wallet, RefreshCw, AlertCircle, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 import { getWalletBalance, chargeWallet } from '@/services/labelService';
 
 const TOP_UP_EUR = [10, 25, 50];
@@ -16,7 +16,6 @@ interface WalletBalanceProps {
 }
 
 export function WalletBalance({ balance, onBalanceChange, isConfigured }: WalletBalanceProps) {
-  const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [topUpOpen, setTopUpOpen] = useState(false);

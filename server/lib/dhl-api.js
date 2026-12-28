@@ -116,16 +116,16 @@ export function createDhlClient() {
   }
 
   /**
-   * Purchases a shipping label from DHL.
+   * Purchases a shipping label from DHL. No ?directCheckout=true: DHL then ignores the reserved shopOrderId.
    * 
    * @param {string} accessToken - Valid access token
    * @param {Object} payload - Purchase payload
    * @returns {Object} Purchase response
    */
-  async function purchaseLabel(accessToken, payload, { directCheckout = true } = {}) {
+  async function purchaseLabel(accessToken, payload) {
     logger.debug('[DHL] Purchasing label:', JSON.stringify(payload, null, 2));
 
-    const response = await fetch(`${DHL_API_BASE}/app/shoppingcart/pdf${directCheckout ? '?directCheckout=true' : ''}`, {
+    const response = await fetch(`${DHL_API_BASE}/app/shoppingcart/pdf`, {
       method: 'POST',
       signal: AbortSignal.timeout(DHL_TIMEOUT_MS),
       headers: { 
@@ -155,7 +155,7 @@ export function createDhlClient() {
       return { success: false, uncertain: true, error: 'Invalid DHL response', details: responseText };
     }
     const result = cartResult(data);
-    logger.info(`[DHL] Checkout (${directCheckout ? 'direct' : 'two-step'}): shopOrderId sent ${payload.shopOrderId ?? '-'}, returned ${result.shopOrderId ?? '-'}, link ${result.pdfUrl ? 'yes' : 'NO'}`);
+    logger.info(`[DHL] Checkout: shopOrderId sent ${payload.shopOrderId ?? '-'}, returned ${result.shopOrderId ?? '-'}, link ${result.pdfUrl ? 'yes' : 'NO'}`);
     return result;
   }
 

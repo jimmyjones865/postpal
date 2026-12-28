@@ -1,5 +1,6 @@
 import { logger } from './logger.js';
 import { prepareReceiver } from './address-rules.js';
+import { getCountryCode } from './country-codes.js';
 
 // Checkout links come from internetmarke.deutschepost.de; the spec's retrieve example uses pcf-next.tcb.deutschepost.de
 const DHL_PDF_HOST = /(^|\.)deutschepost\.de$/;
@@ -15,6 +16,22 @@ async function fetchDhlPdf(url) {
     throw new Error(`PDF download failed: HTTP ${response.status}`);
   }
   return Buffer.from(await response.arrayBuffer());
+}
+
+/** Sender fields still missing in the settings. */
+export function missingSender(settings) {
+  const s = settings.get().senderAddress;
+  const missing = ['name', 'street', 'postalCode', 'city'].filter(k => !s[k]);
+  return getCountryCode(s.country) ? missing : [...missing, `country "${s.country ?? ''}"`];
+}
+
+/** buyLabel's sender + page format from the settings. */
+export function letterSender(settings) {
+  const { senderAddress: s, printerConfig } = settings.get();
+  return {
+    sender: { name: s.name, additionalName: s.company, addressLine1: s.street, postalCode: s.postalCode, city: s.city, country: getCountryCode(s.country) },
+    pageFormatId: printerConfig.paperFormatId || undefined
+  };
 }
 
 /** Paid cart → stored label. On failure the label stays retrievable via shopOrderId. */
@@ -67,9 +84,8 @@ export async function recoverLabel({ storage, dhlClient, credentials }, { shopOr
 
 /**
  * Buys one label and stores its PDF. Shared by the UI route and the email intake.
- * beforeCheckout(shopOrderId | undefined) runs right before the paid call: persist that a checkout was sent.
- * Unless DPOST_DIRECT_CHECKOUT, a shopOrderId is reserved first (or reused, for a retry): a retry can't double-buy
- * (if DHL enforces one checkout per id) and an unclear outcome can be looked up.
+ * A shopOrderId is reserved first (or reused, for a retry): DHL takes one checkout per id, so a retry can't double-buy and an
+ * unclear outcome can be looked up. beforeCheckout(shopOrderId) runs right before the paid call: persist it there.
  * Returns { success: true, label, newBalance } or { success: false, status, error, details, shopOrderId?, paid?, uncertain? }.
  * paid: DHL charged but the PDF could not be stored. uncertain: may be charged, lookup didn't confirm yet.
  */
@@ -80,11 +96,8 @@ export async function buyLabel(ctx, { sender, receiver, productCode, productName
     return { success: false, status: 400, error: 'Invalid recipient address', details: prepared.errors.join('; ') };
   }
 
-  // Two-step: reserved shopOrderId, checkout without directCheckout. Direct checkout ignores a passed id
-  // (DHL assigns its own; seen 2026-11-17), so nothing can be looked up before the response arrives.
-  const twoStep = process.env.DPOST_DIRECT_CHECKOUT !== 'true';
   const tokenData = await dhlClient.getAccessToken(credentials);
-  const id = shopOrderId || (twoStep ? await dhlClient.initShoppingCart(tokenData.accessToken) : undefined);
+  const id = shopOrderId || await dhlClient.initShoppingCart(tokenData.accessToken);
   await beforeCheckout?.(id);
   const payload = dhlClient.buildPurchasePayload({
     shopOrderId: id,
@@ -92,13 +105,13 @@ export async function buyLabel(ctx, { sender, receiver, productCode, productName
     receiver: prepared.receiver,
     productCode,
     priceInCents,
-    pageFormatId: parseInt(pageFormatId)
+    pageFormatId
   });
   const info = { recipientAddress, productCode, productName, priceInCents, meta };
 
   let result;
   try {
-    result = await dhlClient.purchaseLabel(tokenData.accessToken, payload, { directCheckout: !twoStep });
+    result = await dhlClient.purchaseLabel(tokenData.accessToken, payload);
   } catch (err) {
     // Request may have reached DHL before the connection dropped or timed out
     result = { success: false, uncertain: true, details: err.message };
@@ -108,12 +121,6 @@ export async function buyLabel(ctx, { sender, receiver, productCode, productName
   }
   if (result.success) return storeLabel(ctx.storage, result, result.shopOrderId || id, info);
 
-  if (!id) {
-    // Direct checkout: no shopOrderId known before the response, nothing to look up
-    return result.uncertain
-      ? { success: false, status: 504, uncertain: true, error: 'Purchase outcome unknown — check Portokasse before buying again', details: result.details }
-      : { success: false, status: result.status || 500, error: result.error, details: result.details };
-  }
   const duplicate = result.status === 400 && /invalidShopOrderID|duplicat/i.test(result.details || '');
   if (result.uncertain || duplicate) {
     const recovered = await recoverLabel(ctx, { shopOrderId: id, ...info }).catch(err => ({ success: false, details: err.message }));

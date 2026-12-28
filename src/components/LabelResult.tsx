@@ -2,29 +2,25 @@ import { useState } from 'react';
 import { Download, Printer, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ParsedAddress, formatParsedAddress } from '@/lib/address';
-import { PrinterConfig } from '@/types/shipping';
 import { printLabel, downloadLabel } from '@/services/labelService';
 import { cn } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { toast } from 'sonner';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 
 interface LabelResultProps {
   parsedRecipient: ParsedAddress;
   purchasedLabelId: string | null;
   voucherId: string | null;
   trackId: string | null;
-  printerConfig: PrinterConfig;
 }
 
 export function LabelResult({
   parsedRecipient,
   purchasedLabelId,
   voucherId,
-  trackId,
-  printerConfig
+  trackId
 }: LabelResultProps) {
-  const { t } = useTranslation();
   const [isPrinting, setIsPrinting] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -39,7 +35,7 @@ export function LabelResult({
     if (!purchasedLabelId) return;
     setIsDownloading(true);
     try {
-      await downloadLabel(purchasedLabelId, printerConfig);
+      await downloadLabel(purchasedLabelId);
     } catch (err) {
       toast.error(t('toast.downloadFailed'), { description: err instanceof Error ? err.message : undefined });
     } finally {
@@ -51,7 +47,7 @@ export function LabelResult({
     if (!purchasedLabelId) return;
     setIsPrinting(true);
     try {
-      await printLabel(purchasedLabelId, printerConfig);
+      await printLabel(purchasedLabelId);
     } catch (err) {
       toast.error(t('toast.printFailed'), { description: err instanceof Error ? err.message : t('toast.printFailedDesc') });
     } finally {

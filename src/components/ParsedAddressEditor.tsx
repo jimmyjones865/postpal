@@ -2,7 +2,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ParsedAddress } from '@/lib/address';
 import { AlertTriangle } from 'lucide-react';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 
 interface ParsedAddressEditorProps {
   parsed: ParsedAddress;
@@ -10,7 +10,6 @@ interface ParsedAddressEditorProps {
 }
 
 export function ParsedAddressEditor({ parsed, onChange }: ParsedAddressEditorProps) {
-  const { t } = useTranslation();
   const hasBothOptionalLines = Boolean(parsed.additionalName.trim() && parsed.addressLine2.trim());
   const handleFieldChange = (field: keyof ParsedAddress, value: string) => onChange({ ...parsed, [field]: value });
 

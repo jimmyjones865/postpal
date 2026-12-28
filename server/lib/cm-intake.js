@@ -7,10 +7,10 @@ import fs from 'fs/promises';
 import path from 'path';
 import { ImapFlow } from 'imapflow';
 import { logger } from './logger.js';
+import { writeJson } from './json-file.js';
 import { decide, itemBlock } from './cm-email.js';
-import { getCountryCode } from './country-codes.js';
 import { envNum, berlinDay } from './config.js';
-import { buyLabel, recoverLabel } from './purchase.js';
+import { buyLabel, letterSender, missingSender, recoverLabel } from './purchase.js';
 import { printWithSettings } from './print-label.js';
 import { notify } from './discord.js';
 import { pushPostage, pushAddress } from './sales.js';
@@ -31,8 +31,8 @@ const RECOVER = new Set(['uncertain', 'bought-unstored', 'interrupted', 'error']
 // Gives DHL time to finish a checkout whose response was lost before a 404 is trusted
 const RECOVER_AFTER_MS = 60_000;
 // Accepted from intake, not processed yet: picked up by the next pass (mail data kept in the order)
-const WAITING = new Set(['received', 'retry', 'queued']);
-// Carried from one status to the next: a retry order is processed again from them (queued = held by the old print window, goes out like received)
+const WAITING = new Set(['received', 'retry']);
+// Carried from one status to the next: a retry order is processed again from them
 const KEEP = ['buyer', 'mail', 'soldPosted', 'manual', 'receivedAt', 'notes'];
 
 let stopping = false;
@@ -89,21 +89,17 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   /** What live mode needs that is missing; checked once so a bad config can't top up and then fail every order. */
   function liveConfigProblems() {
     const c = getCredentials();
-    const s = settings.get().senderAddress;
     const missing = [
       ...['apiKey', 'apiSecret', 'portokasseLogin', 'portokassePassword'].filter(k => !c[k]).map(k => `DHL ${k}`),
-      ...['name', 'street', 'postalCode', 'city'].filter(k => !s[k]).map(k => `SENDER ${k}`)
+      ...missingSender(settings).map(k => `sender ${k}`)
     ];
-    if (!getCountryCode(s.country)) missing.push(`SENDER_COUNTRY "${s.country ?? ''}"`);
     return missing;
   }
 
   async function saveState() {
     const cutoff = Date.now() - KEEP_MS;
     for (const [id, o] of Object.entries(state.orders)) if (Date.parse(o.at) < cutoff) delete state.orders[id];
-    const tmp = `${statePath}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(state, null, 2));
-    await fs.rename(tmp, statePath);
+    await writeJson(statePath, state);
   }
 
   async function loadState() {
@@ -114,8 +110,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       // First start: only mail arriving from now on, never backfill
       state = { startedAt: new Date().toISOString(), orders: {} };
     }
-    // SOLD notices + mail reading moved to intake
-    for (const k of ['topups', 'foreign', 'sold', 'soldSince']) delete state[k];
     const interrupted = Object.entries(state.orders).filter(([, o]) => o.status === 'processing');
     for (const [id, order] of interrupted) {
       order.status = 'interrupted';
@@ -191,9 +185,9 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   }
 
   /** parsed: intake's parse of the ship mail (or SOLD mail + typed address) + subjectOrderId. */
-  async function processOrder(subjectOrderId, buyer, parsed, { costTable, products }) {
+  async function processOrder(subjectOrderId, buyer, parsed, tables) {
     const n = parsed.itemCount ?? '?';
-    const decision = decide(parsed, { costTable, products, boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+    const decision = decide(parsed, { ...tables, boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
     const plzWarning = decision.ok ? await plzCityWarning(decision.receiver) : null;
     const summary = `${buyer}: ${n} item${n === 1 ? '' : 's'} @ ${parsed.totalEur ?? '?'} €${plzWarning ? `\n⚠️ ${plzWarning}` : ''}`;
     const itemList = cfg.itemsList ? itemBlock(parsed.items) : '';
@@ -231,27 +225,17 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     await record(subjectOrderId, 'processing', { ...base, shopOrderId });
     await maybeTopUp(priceCents);
 
-    const s = settings.get().senderAddress;
     const result = await buyLabel({ storage, dhlClient, credentials: getCredentials() }, {
+      ...letterSender(settings),
       shopOrderId,
       beforeCheckout: async id => {
         shopOrderId = id;
-        base.checkoutSent = true;
         await record(subjectOrderId, 'processing', { ...base, shopOrderId });
-      },
-      sender: {
-        name: s.name,
-        additionalName: s.company,
-        addressLine1: s.street,
-        postalCode: s.postalCode,
-        city: s.city,
-        country: getCountryCode(s.country)
       },
       receiver,
       productCode: product.code,
       productName: product.name,
       priceInCents: priceCents,
-      pageFormatId: settings.get().printerConfig.paperFormatId || undefined,
       recipientAddress,
       meta: { cmOrderId: subjectOrderId }
     }).catch(err => ({ success: false, error: err.message })); // thrown = before checkout (auth, cart init)
@@ -260,8 +244,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       shopOrderId = result.shopOrderId || shopOrderId;
       const status = result.paid ? 'bought-unstored' : result.uncertain ? 'uncertain' : 'failed';
       const head = status === 'failed' ? 'purchase failed'
-        : shopOrderId ? `label may be paid — looking up order ${shopOrderId} automatically, don't buy it manually`
-        : 'label may be paid — check Portokasse/history before buying manually';
+        : `label may be paid — looking up order ${shopOrderId} automatically, don't buy it manually`;
       await record(subjectOrderId, status, { ...base, shopOrderId, error: result.error });
       await say(`${status === 'failed' ? '🛑' : '⏳'} CM ${subjectOrderId}: ${head} — ${[result.error, result.details].filter(Boolean).join(' — ')}\n\`\`\`\n${recipientAddress}\n\`\`\``, true);
       return;
@@ -323,12 +306,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       delete keep.status;
       delete keep.at;
 
-      if (!o.shopOrderId && o.checkoutSent) {
-        // Direct checkout with a lost response: may be paid, no id to look up
-        await record(orderId, 'check-manually', keep);
-        await say(`⚠️ CM ${orderId}: label may be paid but can't be looked up — check Portokasse/history, buy manually only if missing.\n\`\`\`\n${o.recipientAddress}\n\`\`\``, true);
-        continue;
-      }
       if (!o.shopOrderId) {
         // No checkout sent
         if (o.attempts < 1) {
@@ -365,7 +342,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
   async function orderFailed(orderId, buyer, err) {
     logger.error(`[CM] Order ${orderId} failed:`, err);
     const prev = state.orders[orderId];
-    if (!prev || ['processing', 'received', 'retry', 'queued'].includes(prev.status)) {
+    if (!prev || ['processing', 'received', 'retry'].includes(prev.status)) {
       // Purchase fields kept: an error mid-purchase may have been paid (cap, lookup by shopOrderId)
       const { status: _s, at: _a, ...keep } = prev || {};
       await record(orderId, 'error', { ...keep, error: err.message });
@@ -381,11 +358,11 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
 
-  /** received / queued / retry orders → processed from their stored mail data. intake sends them only inside its print window. */
+  /** received / retry orders → processed from their stored mail data. intake sends them only inside its print window. */
   async function processWaiting(tables) {
     for (const [orderId, o] of Object.entries(state.orders)) {
       if (stopping) return;
-      if (!WAITING.has(o.status) || !o.mail) continue;
+      if (!WAITING.has(o.status)) continue;
       logger.info(`[CM] Processing order ${orderId}`);
       try {
         await processOrder(orderId, o.buyer, { subjectOrderId: orderId, ...o.mail }, decideTables(tables, o.receivedAt));
@@ -499,15 +476,7 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       const known = state.orders[orderId];
       if (known && manual) return { code: 409, error: `already handled (${known.status})` };
       if (known && !WAITING.has(known.status)) return { code: 200, status: known.status };
-      if (known) {
-        // Queued before orders came from intake: no mail data stored yet
-        if (!known.mail) {
-          Object.assign(known, { mail: parsed, buyer: known.buyer || buyer, soldPosted: Boolean(soldPosted) });
-          await saveState();
-          poll({ mail: false });
-        }
-        return { code: 202, status: known.status };
-      }
+      if (known) return { code: 202, status: known.status };
       if (manual) {
         await refreshSettings();
         const check = decide({ subjectOrderId: orderId, ...parsed }, { ...decideTables(await loadTables()), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });

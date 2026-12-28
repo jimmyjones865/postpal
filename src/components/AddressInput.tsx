@@ -3,7 +3,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { validateAddress, getValidationSummary, MAX_LINE_LENGTH } from '@/lib/addressValidation';
 import { useMemo } from 'react';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 
 export type PrintMode = 'print' | 'download';
 
@@ -20,7 +20,6 @@ interface AddressInputProps {
 }
 
 export function AddressInput({ value, onChange, onPrint, isPrinting, canPrint, printMode, onPrintModeChange, paket }: AddressInputProps) {
-  const { t } = useTranslation();
   const validation = useMemo(() => validateAddress(value), [value]);
   const validationSummary = useMemo(() => getValidationSummary(validation), [validation]);
   

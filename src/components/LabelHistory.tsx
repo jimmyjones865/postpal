@@ -6,17 +6,15 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { StoredLabel, Upgrade, orderIdsOf, printLabel, getLabelPdfUrl } from '@/services/labelService';
-import { PrinterConfig } from '@/types/shipping';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { useTranslation } from '@/hooks/useTranslation';
-import { language } from '@/lib/i18n';
+import { t } from '@/lib/i18n';
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]];
 function timeAgo(iso: string) {
   const s = (Date.parse(iso) - Date.now()) / 1000;
   const [unit, sec] = UNITS.find(([, sec]) => Math.abs(s) >= sec) ?? ['second', 1];
-  return new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(Math.round(s / sec), unit);
+  return new Intl.RelativeTimeFormat('de', { numeric: 'auto' }).format(Math.round(s / sec), unit);
 }
 
 interface LabelHistoryProps {
@@ -29,13 +27,11 @@ interface LabelHistoryProps {
   onCheckRefund: (id: string) => Promise<StoredLabel>;
   onLink: (id: string, orderIds: string) => Promise<void>;
   onUpgrade: (u: Upgrade) => void;
-  printerConfig: PrinterConfig;
   trackedCodes: Set<string>;
 }
 
 /** CM order numbers of a stored letter; server checks the buyer, reason shown inline. */
 function LinkForm({ label, onLink, onDone }: { label: StoredLabel; onLink: LabelHistoryProps['onLink']; onDone: () => void }) {
-  const { t } = useTranslation();
   const [text, setText] = useState(orderIdsOf(label).join(', '));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -65,8 +61,7 @@ function LinkForm({ label, onLink, onDone }: { label: StoredLabel; onLink: Label
   );
 }
 
-export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, onRefund, onCheckRefund, onLink, onUpgrade, printerConfig, trackedCodes }: LabelHistoryProps) {
-  const { t } = useTranslation();
+export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, onRefund, onCheckRefund, onLink, onUpgrade, trackedCodes }: LabelHistoryProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [refundingId, setRefundingId] = useState<string | null>(null);
@@ -78,7 +73,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
   const handlePrint = async (label: StoredLabel) => {
     setPrintingId(label.id);
     try {
-      await printLabel(label.id, printerConfig);
+      await printLabel(label.id);
     } catch (err) {
       toast.error(t('toast.printFailed'), { description: err instanceof Error ? err.message : t('toast.printFailedDesc') });
     } finally {

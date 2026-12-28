@@ -1,29 +1,24 @@
-// Settings editable in the UI. settings.json in the data volume holds only overrides;
-// effective value = override ?? env ?? code default. null in a patch drops the override (back to env).
+// Settings editable in the UI, settings.json in the data volume. intake: override ?? env ?? default; the rest ?? default.
+// null in a patch drops the stored value.
 
 import fs from 'fs';
 import path from 'path';
-import { loadServerConfig, envNum } from './config.js';
+import { envNum } from './config.js';
 import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS } from './topups.js';
+import { writeJson } from './json-file.js';
 
 const PRINTER_DEFAULTS = {
   printerName: '',
-  paperFormatName: '',
   paperFormatId: 0,
   orientation: 'portrait',
   cropMarginTop: 5,
   cropMarginRight: 5,
   cropMarginBottom: 5,
   cropMarginLeft: 5,
-  disableCropping: false,
   cupsUrl: '',
-  enableDirectPrint: false,
-  paperWidthMm: 62,
-  paperHeightMm: 100,
-  endlessRoll: true
+  paperWidthMm: 62
 };
 const SENDER_DEFAULTS = { name: '', company: '', street: '', city: '', postalCode: '', country: 'DE' };
-const HIDDEN_DEFAULTS = ['brief-standard', 'brief-gross', 'paket'];
 
 function intakeFromEnv() {
   const autoTopupEur = envNum('AUTO_TOPUP_EUR', 0);
@@ -39,11 +34,10 @@ function intakeFromEnv() {
 }
 
 export function defaultSettings() {
-  const env = loadServerConfig();
   return {
-    senderAddress: { ...SENDER_DEFAULTS, ...env.senderAddress },
-    printerConfig: { ...PRINTER_DEFAULTS, ...env.printerConfig },
-    hiddenProducts: HIDDEN_DEFAULTS,
+    senderAddress: { ...SENDER_DEFAULTS },
+    printerConfig: { ...PRINTER_DEFAULTS },
+    hiddenProducts: [],
     intake: intakeFromEnv()
   };
 }
@@ -92,6 +86,10 @@ export function createSettingsStore(dir) {
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
+  // Keys of settings that no longer exist
+  for (const [section, checks] of Object.entries(CHECKS)) {
+    for (const key of Object.keys(stored[section] ?? {})) if (!checks[key]) delete stored[section][key];
+  }
   let queue = Promise.resolve();
 
   function get() {
@@ -119,9 +117,7 @@ export function createSettingsStore(dir) {
         if (!Object.keys(s).length) delete next[section];
       }
       await fs.promises.mkdir(dir, { recursive: true });
-      const tmp = `${file}.tmp`;
-      await fs.promises.writeFile(tmp, JSON.stringify(next, null, 2));
-      await fs.promises.rename(tmp, file);
+      await writeJson(file, next);
       stored = next;
       return get();
     });

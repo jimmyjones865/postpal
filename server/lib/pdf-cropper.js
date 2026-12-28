@@ -260,29 +260,6 @@ async function getContentBoundsPerPage(pdfBuffer) {
 }
 
 /**
- * Crops a PDF to its content bounds and adds independent padding on each side.
- * 
- * @param {Buffer} pdfBuffer - Original PDF buffer (NOT modified)
- * @param {number} paddingTop - Top padding in mm (default 5)
- * @param {number} paddingRight - Right padding in mm (default 5)
- * @param {number} paddingBottom - Bottom padding in mm (default 5)
- * @param {number} paddingLeft - Left padding in mm (default 5)
- * @returns {Promise<Buffer>} - New cropped PDF buffer
- */
-export async function cropPdfWithPadding(
-  pdfBuffer,
-  paddingTop = 5,
-  paddingRight = 5,
-  paddingBottom = 5,
-  paddingLeft = 5
-) {
-  const { buffer } = await cropPdfWithPaddingAndDimensions(
-    pdfBuffer, paddingTop, paddingRight, paddingBottom, paddingLeft
-  );
-  return buffer;
-}
-
-/**
  * Rotates PDF pages by a specified angle.
  * 
  * @param {Buffer} pdfBuffer - Original PDF buffer

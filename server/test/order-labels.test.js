@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { createOrderLabels, parseOrderIds } from '../lib/order-labels.js';
-import { initSales } from '../lib/sales.js';
-import { initEvents } from '../lib/events.js';
+import { initSales, flushSales } from '../lib/sales.js';
+import { initEvents, flushEvents } from '../lib/events.js';
 import { listShipments } from '../routes/tracked.js';
 
 const TABLES = {
@@ -44,7 +44,8 @@ async function setup(labels, orders) {
   };
   const tell = async (id, text, alert) => { (orders[id].notes ??= []).push({ text, alert }); };
   const ol = createOrderLabels({ storage, editOrders: fn => fn({ orders, tell, save: async () => {} }), tables: async () => TABLES });
-  const settle = () => new Promise(r => setTimeout(r, 150));
+  // Queued behind whatever was just added
+  const settle = () => Promise.all([flushSales(), flushEvents()]);
   const close = async () => { timers.forEach(clearInterval); delete process.env.SALES_URL; await new Promise(r => server.close(r)); };
   return { ol, storage, postage, events, address, settle, close, dir };
 }

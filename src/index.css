@@ -45,8 +45,6 @@
     /* nord3 #4c566a */ --border: 220 16% 36%;
 
     --card-foreground: 218 27% 94%;
-    --popover: 222 16% 28%;
-    --popover-foreground: 218 27% 94%;
 
     /* nord6 #eceff4 → main text, nord4 #d8dee9 → muted text */
     --foreground: 218 27% 94%;
@@ -71,32 +69,9 @@
 
     --radius: 0.375rem;
 
-    /* Sidebar */
-    --sidebar-background: 220 16% 22%;
-    --sidebar-foreground: 218 27% 94%;
-    --sidebar-primary: 210 34% 63%;
-    --sidebar-primary-foreground: 220 16% 22%;
-    --sidebar-accent: 220 17% 32%;
-    --sidebar-accent-foreground: 218 27% 94%;
-    --sidebar-border: 220 16% 36%;
-    --sidebar-ring: 210 34% 63%;
-
-    /* Charts — Aurora + Frost */
-    /* nord10 */ --chart-1: 213 32% 52%;
-    /* nord7  */ --chart-2: 179 25% 65%;
-    /* nord14 */ --chart-3: 92 28% 65%;
-    /* nord13 */ --chart-4: 40 71% 73%;
-    /* nord11 */ --chart-5: 354 42% 56%;
-
-    --shadow-2xs: 0 1px 2px hsl(220 16% 10% / 0.4);
-    --shadow-xs: 0 1px 3px hsl(220 16% 10% / 0.4);
     --shadow-sm: 0 2px 4px hsl(220 16% 10% / 0.4);
-    --shadow-md: 0 4px 8px hsl(220 16% 10% / 0.45);
     --shadow-lg: 0 8px 16px hsl(220 16% 10% / 0.45);
-    --shadow-xl: 0 12px 24px hsl(220 16% 10% / 0.5);
-    --shadow-2xl: 0 24px 48px hsl(220 16% 10% / 0.55);
 
-    --spacing: 0.25rem;
   }
 }
 
@@ -115,27 +90,11 @@
     @apply font-mono text-sm leading-relaxed text-foreground;
   }
 
-  .product-card {
-    @apply border bg-card/80 rounded-lg p-4 cursor-pointer transition-all duration-200;
-  }
-
-  .product-card:hover {
-    @apply border-primary bg-card;
-  }
-
-  .product-card.selected {
-    @apply border-primary bg-primary/15;
-  }
-
-  .section-title {
-    @apply text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3;
-  }
-
   .config-field {
     @apply space-y-2;
   }
 
-.config-label {
+  .config-label {
     @apply text-sm font-medium text-foreground/80;
   }
 }

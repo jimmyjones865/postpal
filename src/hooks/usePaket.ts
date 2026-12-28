@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ShippingProduct } from '@/types/shipping';
-import { ParsedAddress } from '@/lib/address';
+import { ParsedAddress, toReceiver } from '@/lib/address';
 import { validateAddress } from '@/lib/addressValidation';
 import { getCountryCode } from '@/lib/countryCodes';
 import { PaketProduct, createPaketOrder, getPaketProducts } from '@/services/labelService';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 
 export const PAKET_PREFIX = 'paket:';
 export const isPaketCode = (code: string | null) => !!code?.startsWith(PAKET_PREFIX);
@@ -13,7 +13,6 @@ export const paketCode = (p: PaketProduct) => `${PAKET_PREFIX}${p.productId}${p.
 
 /** DHL Paket products for the parsed country (catalog prices) + manual order → DHL checkout in a new tab. */
 export function usePaket(parsedCountry: string) {
-  const { t } = useTranslation();
   const country = parsedCountry.trim() ? getCountryCode(parsedCountry) : 'DEU';
   // undefined = loading, null = catalog unavailable
   const [list, setList] = useState<PaketProduct[] | null | undefined>(undefined);
@@ -63,13 +62,7 @@ export function usePaket(parsedCountry: string) {
         productId,
         insurance,
         receiver: {
-          name: parsed.name,
-          additionalName: parsed.additionalName || undefined,
-          addressLine1: parsed.street,
-          addressLine2: parsed.addressLine2 || undefined,
-          postalCode: parsed.zip,
-          city: parsed.city,
-          country,
+          ...toReceiver(parsed, country),
           ...(email.trim() ? { email: email.trim() } : {}),
         },
         recipientAddress,

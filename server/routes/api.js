@@ -16,7 +16,7 @@ import { createTrackedRouter, listShipments } from './tracked.js';
 import { createTracker } from '../lib/tracking.js';
 import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
-import { printWithSettings } from '../lib/print-label.js';
+import { croppedPdf, printWithSettings } from '../lib/print-label.js';
 import { loadTables, estimatePostage, pingIfTablesChanged } from '../lib/postage.js';
 import { initSales, pushReprice } from '../lib/sales.js';
 
@@ -72,7 +72,7 @@ export function createApiRouter() {
     storage,
     editOrders: fn => { if (!cmIntake) throw new Error('CM intake starting'); return cmIntake.editOrders(fn); },
   });
-  router.use('/labels', createLabelsRouter(storage, dhlClient, getCredentials, print, orderLabels));
+  router.use('/labels', createLabelsRouter({ storage, dhlClient, getCredentials, settings, print, crop: label => croppedPdf(storage, settings, label), orderLabels }));
 
   router.use('/paket', createPaketRouter(paket));
   // turbosales: { orders: [{ feeCents, date, country }] } → { estimates: [{ cents, product } | null] }, same order
@@ -167,13 +167,6 @@ export function createApiRouter() {
       creds.portokassePassword
     );
     res.json({ configured });
-  });
-
-  /**
-   * GET /config - Frontend configuration (language, etc.)
-   */
-  router.get('/config', (req, res) => {
-    res.json({ language: process.env.LANGUAGE || 'de' });
   });
 
   /**

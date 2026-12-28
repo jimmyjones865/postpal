@@ -1,47 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Check, Copy, CreditCard, ExternalLink, Mail, Package, RefreshCw, Truck } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import { TrackedShipment, getTracked, markTrackedDone } from '@/services/labelService';
 import { copyToClipboard } from '@/lib/clipboard';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { when } from '@/lib/when';
+import { useLiveData } from '@/hooks/useLiveData';
 import { TrackingStatus } from '@/components/TrackingStatus';
 
-const REFRESH_MS = 30_000;
 // Mobile: icon | buyer | action, tracking below. sm+: one table row.
 const ROW = 'grid grid-cols-[1rem_minmax(0,1fr)_auto] sm:grid-cols-[1rem_6.5rem_minmax(0,1fr)_minmax(0,1fr)_15rem_6.5rem] items-center gap-x-3 gap-y-1';
 
-const when = (iso: string) => new Date(iso).toLocaleString('de-DE', {
-  timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-});
-
-/** Tracked shipments until marked done: CM tracked letters + Paket orders. Refreshes every 30 s while open. */
+/** Tracked shipments until marked done: CM tracked letters + Paket orders. */
 export function TrackedView() {
-  const { t } = useTranslation();
-  const [shipments, setShipments] = useState<TrackedShipment[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { data, setData, error, loading, load } = useLiveData(getTracked);
+  const shipments = data?.shipments;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [kind, setKind] = useState<TrackedShipment['kind'] | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setShipments((await getTracked()).shipments);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-    const timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [load]);
 
   const copy = async (id: string) => {
     if (await copyToClipboard(id)) {
@@ -56,7 +33,7 @@ export function TrackedView() {
   const done = async (key: string) => {
     try {
       await markTrackedDone(key);
-      setShipments(s => s?.filter(x => x.key !== key) ?? null);
+      setData(d => d && { ...d, shipments: d.shipments.filter(x => x.key !== key) });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
@@ -82,11 +59,9 @@ export function TrackedView() {
           );
         })}
         {toPay > 1 && (
-          <Button asChild size="sm" className="h-8 ml-auto">
-            <a href="/api/paket/pay-all" target="_blank" rel="noopener noreferrer">
-              {t('intake.payAll', { count: toPay })}
-            </a>
-          </Button>
+          <ButtonLink size="sm" className="h-8 ml-auto" href="/api/paket/pay-all">
+            {t('intake.payAll', { count: toPay })}
+          </ButtonLink>
         )}
         <Button variant="ghost" size="sm" className={cn('h-7 px-2', toPay <= 1 && 'ml-auto')} onClick={load} disabled={loading} title={t('history.retry')}>
           <RefreshCw className={cn('w-3 h-3', loading && 'animate-spin')} />
@@ -137,23 +112,19 @@ export function TrackedView() {
                         <span className="truncate">{tr.id}</span>
                         <Copy className="w-3 h-3 ml-2 shrink-0 text-muted-foreground" />
                       </button>
-                      <Button asChild variant="ghost" size="sm" className="h-auto px-2" title="Tracking">
-                        <a href={tr.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3 h-3" /></a>
-                      </Button>
-                    </div>
-                    <TrackingStatus tracking={tr} detail />
-                  </div>
-                ))}
-                {!s.tracking.length && !s.payUrl && <span className="text-xs font-mono text-destructive">{s.status}</span>}
-              </div>
-              <div className="justify-self-end">
-                {s.payUrl ? (
-                  <Button asChild size="sm" className="h-8">
-                    <a href={s.payUrl} target="_blank" rel="noopener noreferrer">
-                      <CreditCard className="w-4 h-4 mr-2" />
-                      {t('intake.pay')}
-                    </a>
-                  </Button>
+                      <ButtonLink variant="ghost" size="sm" className="h-auto px-2" title="Tracking" href={tr.url}><ExternalLink className="w-3 h-3" /></ButtonLink>
+                        </div>
+                        <TrackingStatus tracking={tr} detail />
+                        </div>
+                        ))}
+                        {!s.tracking.length && !s.payUrl && <span className="text-xs font-mono text-destructive">{s.status}</span>}
+                        </div>
+                        <div className="justify-self-end">
+                        {s.payUrl ? (
+                        <ButtonLink size="sm" className="h-8" href={s.payUrl}>
+                        <CreditCard className="w-4 h-4 mr-2" />
+                        {t('intake.pay')}
+                      </ButtonLink>
                 ) : (
                   <Button variant="secondary" size="sm" className="h-8" onClick={() => done(s.key)}>
                     <Check className="w-4 h-4 mr-2" />

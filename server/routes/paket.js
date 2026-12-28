@@ -13,10 +13,6 @@ a{color:#88c0d0}a.btn{display:inline-block;margin-top:1rem;padding:.6rem 1rem;ba
 export function createPaketRouter(paket) {
   const router = express.Router();
 
-  router.get('/orders', async (req, res) => {
-    res.json({ orders: await paket.listOrders() });
-  });
-
   router.get('/products', async (req, res) => {
     const country = String(req.query.country || 'DEU').toUpperCase();
     const products = country === 'ALL' ? await paket.allProducts() : await paket.products(country);
@@ -63,44 +59,38 @@ export function createPaketRouter(paket) {
     }
   });
 
-  // Every order awaiting payment in one DHL cart → one payment
-  router.get('/pay-all', async (req, res) => {
+  /** Opens a DHL cart and redirects to its checkout, or says why not. texts: { opened, button } for a cart opened a moment ago. */
+  async function pay(req, res, open, texts) {
     try {
-      const r = await paket.payAll({ force: req.query.force === '1' });
+      const r = await open({ force: req.query.force === '1' });
       if (r.entryUrl) return res.redirect(303, r.entryUrl);
       if (r.empty) return res.send(page('Nothing to pay', '<p>No Paket orders are waiting for payment.</p>'));
-      if (r.confirm) {
-        const at = new Date(r.confirm).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
-        return res.send(page('Cart already opened', `<p>${r.count} of ${r.total} open orders were put in a DHL cart at ${esc(at)} that isn't confirmed paid yet.
-If you paid, wait for DHL's confirmation mail (~1 min) — opening a new cart risks paying twice.</p>
-<a class="btn" href="?force=1">Open one cart for all ${r.total} anyway</a>`));
-      }
-      res.status(r.status || 500).send(page('Cannot open cart', `<p>${esc(r.error)}</p>`));
-    } catch (err) {
-      logger.error('[Paket] Pay all failed:', err);
-      res.status(502).send(page('DHL error', `<p>${esc(err.message)}</p><p>Nothing was paid. Reload to try again.</p>`));
-    }
-  });
-
-  // Discord/UI link: opens a fresh DHL cart for the order and redirects to DHL's checkout
-  router.get('/pay/:id', async (req, res) => {
-    const { id } = req.params;
-    try {
-      const r = await paket.startPayment(id, { force: req.query.force === '1' });
-      if (r.entryUrl) return res.redirect(303, r.entryUrl);
       if (r.done) return res.send(page('Already paid', '<p>The label is in the history.</p>'));
       if (r.confirm) {
         const at = new Date(r.confirm).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
-        return res.send(page('Cart already opened', `<p>A DHL cart for this order was opened at ${esc(at)} and isn't confirmed paid yet.
+        const { opened, button } = texts(r, at);
+        return res.send(page('Cart already opened', `<p>${opened}
 If you paid, wait for DHL's confirmation mail (~1 min) — opening a new cart risks paying twice.</p>
-<a class="btn" href="?force=1">Open a new cart anyway</a>`));
+<a class="btn" href="?force=1">${button}</a>`));
       }
       res.status(r.status || 500).send(page('Cannot open cart', `<p>${esc(r.error)}</p>`));
     } catch (err) {
       logger.error('[Paket] Pay failed:', err);
       res.status(502).send(page('DHL error', `<p>${esc(err.message)}</p><p>Nothing was paid. Reload to try again.</p>`));
     }
-  });
+  }
+
+  // Every order awaiting payment in one DHL cart → one payment
+  router.get('/pay-all', (req, res) => pay(req, res, o => paket.payAll(o), (r, at) => ({
+    opened: `${r.count} of ${r.total} open orders were put in a DHL cart at ${at} that isn't confirmed paid yet.`,
+    button: `Open one cart for all ${r.total} anyway`
+  })));
+
+  // Discord/UI link: a fresh DHL cart for one order
+  router.get('/pay/:id', (req, res) => pay(req, res, o => paket.startPayment(req.params.id, o), (r, at) => ({
+    opened: `A DHL cart for this order was opened at ${at} and isn't confirmed paid yet.`,
+    button: 'Open a new cart anyway'
+  })));
 
   return router;
 }

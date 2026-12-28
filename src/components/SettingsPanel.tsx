@@ -1,18 +1,17 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Settings, User, Printer, Package, Ruler, Bot } from 'lucide-react';
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
-import {
-  Select
-} from '@/components/ui/select';
+import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AppConfig, IntakeSettings, ShippingProduct } from '@/types/shipping';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
+import paperFormats from '@/paper-formats.json';
 import { PaketProduct, getPaketProducts } from '@/services/labelService';
 import { paketCode } from '@/hooks/usePaket';
+import { cn } from '@/lib/utils';
 
 interface SettingsPanelProps {
   config: AppConfig;
@@ -37,7 +36,6 @@ function IntakeField({ name, label, hint, stored, envValue, onSave }: {
   envValue: IntakeSettings[IntakeTextKey];
   onSave: SettingsPanelProps['onUpdateIntake'];
 }) {
-  const { t } = useTranslation();
   const shown = stored === undefined ? '' : String(stored);
   const [draft, setDraft] = useState(shown);
   useEffect(() => setDraft(shown), [shown]);
@@ -72,25 +70,32 @@ function IntakeField({ name, label, hint, stored, envValue, onSave }: {
   );
 }
 
-// Paper formats interfaces
-interface PaperFormat {
-  id: number;
-  name: string;
-  description: string;
-  pageType: string;
-  pageLayout: {
-    size: { x: number; y: number };
-    orientation: 'PORTRAIT' | 'LANDSCAPE';
-    labelSpacing: { x: number; y: number };
-    labelCount: { labelX: number; labelY: number };
-    margin: { top: number; bottom: number; left: number; right: number };
-  };
-  roll?: { endless: boolean; widthMm: number };
+/** Labelled input for a sender / printer value, saved while typing. */
+function Field({ label, hint, className, inputClassName, ...input }: { label: string; hint?: string; inputClassName?: string } & React.ComponentProps<'input'>) {
+  return (
+    <div className={cn('config-field', className)}>
+      <Label className="config-label">{label}</Label>
+      <Input className={cn('h-9 text-sm font-mono', inputClassName)} {...input} />
+      {hint && <p className="text-xs text-muted-foreground mt-1">{hint}</p>}
+    </div>
+  );
 }
 
-interface PaperFormatsJson {
-  LABELPAGE?: PaperFormat[];
-  [key: string]: PaperFormat[] | undefined;
+function ProductToggles({ title, products, hidden, onToggle }: { title: string; products: { code: string; name: string; cost?: number }[]; hidden: string[]; onToggle: (code: string) => void }) {
+  return (
+    <div>
+      <Label className="config-label mb-2 block">{title}</Label>
+      <div className="space-y-2">
+        {products.map(p => (
+          <label key={p.code} className="flex items-center gap-2 cursor-pointer">
+            <Checkbox checked={!hidden.includes(p.code)} onCheckedChange={() => onToggle(p.code)} />
+            <span className="text-sm">{p.name}</span>
+            {p.cost != null && <span className="text-xs text-muted-foreground">{p.cost.toFixed(2)}€</span>}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function SettingsPanel({
@@ -104,44 +109,12 @@ export function SettingsPanel({
   onUpdateHiddenProducts,
   onUpdateIntake
 }: SettingsPanelProps) {
-  const { t } = useTranslation();
-
-  // --- PAPER FORMATS STATE AND EFFECT ---
-  const [paperFormats, setPaperFormats] = useState<PaperFormat[]>([]);
-  const [paperFormatsError, setPaperFormatsError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch('/paper-formats.json')
-      .then(async r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json() as Promise<PaperFormatsJson>;
-      })
-      .then((data: PaperFormatsJson) => {
-        const allFormats = Object.values(data).flat().filter(Boolean) as PaperFormat[];
-        // Deduplicate by name to avoid duplicate entries in dropdown
-        const seenNames = new Set<string>();
-        const formats = allFormats.filter(format => {
-          if (seenNames.has(format.name)) return false;
-          seenNames.add(format.name);
-          return true;
-        });
-        setPaperFormats(formats);
-      })
-      .catch(err => {
-        console.error('Failed to load paper formats:', err);
-        setPaperFormatsError('Failed to load paper formats');
-      });
-  }, []);
-  // --- END PAPER FORMATS ---
 
   // undefined = loading, null = catalog unavailable
   const [paketProducts, setPaketProducts] = useState<PaketProduct[] | null | undefined>(undefined);
   useEffect(() => {
     getPaketProducts('ALL').then(setPaketProducts).catch(() => setPaketProducts(null));
   }, []);
-
-  const domesticProducts = products.filter(p => p.domestic);
-  const internationalProducts = products.filter(p => !p.domestic);
 
   const toggleHidden = (productCode: string) => {
     const current = config.hiddenProducts;
@@ -158,6 +131,15 @@ export function SettingsPanel({
       toast.error(t('settings.saveFailed'), { description: (e as Error).message });
     }
   };
+  const sender = (key: keyof AppConfig['senderAddress']) => ({
+    value: config.senderAddress[key] ?? '',
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => onUpdateSenderAddress({ [key]: e.target.value }),
+  });
+  const mm = (key: 'paperWidthMm' | 'cropMarginTop' | 'cropMarginRight' | 'cropMarginBottom' | 'cropMarginLeft', min: number, max: number) => ({
+    type: 'number', min, max,
+    value: config.printerConfig[key],
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => onUpdatePrinterConfig({ [key]: parseInt(e.target.value) || (key === 'paperWidthMm' ? 62 : 0) }),
+  });
   const field = (name: IntakeTextKey, label: string, hint?: string) => (
     <IntakeField name={name} label={label} hint={hint}
       stored={storedIntake[name]} envValue={defaults.intake[name]} onSave={onUpdateIntake} />
@@ -188,120 +170,28 @@ export function SettingsPanel({
 
         {/* ----- SENDER TAB ----- */}
         <TabsContent value="sender" className="space-y-3 mt-0">
-          <div className="config-field">
-            <Label className="config-label">{t('settings.fullName')}</Label>
-            <Input
-              type="text"
-              placeholder={t('settings.fullNamePlaceholder')}
-              value={config.senderAddress.name}
-              onChange={e => onUpdateSenderAddress({ name: e.target.value })}
-              className="h-9 text-sm font-mono"
-            />
-          </div>
-          <div className="config-field">
-            <Label className="config-label">{t('settings.companyOptional')}</Label>
-            <Input
-              type="text"
-              placeholder={t('settings.companyPlaceholder')}
-              value={config.senderAddress.company ?? ''}
-              onChange={e => onUpdateSenderAddress({ company: e.target.value })}
-              className="h-9 text-sm font-mono"
-            />
-          </div>
-          <div className="config-field">
-            <Label className="config-label">{t('settings.streetNumber')}</Label>
-            <Input
-              type="text"
-              placeholder={t('address.streetPlaceholder')}
-              value={config.senderAddress.street}
-              onChange={e => onUpdateSenderAddress({ street: e.target.value })}
-              className="h-9 text-sm font-mono"
-            />
-          </div>
+          <Field label={t('settings.fullName')} placeholder={t('settings.fullNamePlaceholder')} {...sender('name')} />
+          <Field label={t('settings.companyOptional')} placeholder={t('settings.companyPlaceholder')} {...sender('company')} />
+          <Field label={t('settings.streetNumber')} placeholder={t('address.streetPlaceholder')} {...sender('street')} />
           <div className="grid grid-cols-3 gap-2">
-            <div className="config-field">
-              <Label className="config-label">{t('settings.postalCode')}</Label>
-              <Input
-                type="text"
-                placeholder={t('address.zipPlaceholder')}
-                value={config.senderAddress.postalCode}
-                onChange={e => onUpdateSenderAddress({ postalCode: e.target.value })}
-                className="h-9 text-sm font-mono"
-              />
-            </div>
-            <div className="config-field col-span-2">
-              <Label className="config-label">{t('address.city')}</Label>
-              <Input
-                type="text"
-                placeholder={t('address.cityPlaceholder')}
-                value={config.senderAddress.city}
-                onChange={e => onUpdateSenderAddress({ city: e.target.value })}
-                className="h-9 text-sm font-mono"
-              />
-            </div>
+            <Field label={t('settings.postalCode')} placeholder={t('address.zipPlaceholder')} {...sender('postalCode')} />
+            <Field className="col-span-2" label={t('address.city')} placeholder={t('address.cityPlaceholder')} {...sender('city')} />
           </div>
-          <div className="config-field">
-            <Label className="config-label">{t('address.country')}</Label>
-            <Input
-              type="text"
-              placeholder="DE"
-              value={config.senderAddress.country}
-              onChange={e => onUpdateSenderAddress({ country: e.target.value })}
-              className="h-9 text-sm font-mono"
-            />
-          </div>
+          <Field label={t('address.country')} placeholder="DE" {...sender('country')} />
         </TabsContent>
 
         {/* ----- PRINTER TAB ----- */}
         <TabsContent value="printer" className="space-y-3 mt-0">
           <div className="config-field">
             <Label className="config-label">{t('settings.paperFormat')}</Label>
-            {paperFormatsError ? (
-              <p className="text-xs text-destructive">{paperFormatsError}</p>
-            ) : (
-              <Select
-                className="h-9 text-sm"
-                value={config.printerConfig.paperFormatId ? String(config.printerConfig.paperFormatId) : ''}
-                onChange={e => {
-                  const fmt = paperFormats.find(f => f.id === parseInt(e.target.value));
-                  onUpdatePrinterConfig({ paperFormatName: fmt?.name ?? '', paperFormatId: parseInt(e.target.value) });
-                }}
-              >
-                <option value="" disabled>{t('settings.selectPaperFormat')}</option>
-                {paperFormats.map(format => (
-                  <option key={format.id} value={String(format.id)}>{format.name}</option>
-                ))}
-              </Select>
-            )}
-
-            {(() => {
-              const selected = paperFormats.find(
-                f => f.id === config.printerConfig.paperFormatId
-              );
-              if (!selected) return null;
-
-              const isRoll = selected.roll?.endless;
-
-              return (
-                <div className="text-xs text-muted-foreground mt-1 space-y-0.5">
-                  <div>{selected.description}</div>
-                  {isRoll ? (
-                    <div>
-                      {t('settings.endlessRoll', { width: selected.roll!.widthMm })}
-                    </div>
-                  ) : (
-                    <div>
-                      {t('settings.sheetInfo', {
-                        width: selected.pageLayout.size.x,
-                        height: selected.pageLayout.size.y,
-                        labelX: selected.pageLayout.labelCount?.labelX ?? 1,
-                        labelY: selected.pageLayout.labelCount?.labelY ?? 1
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            <Select
+              className="h-9 text-sm"
+              value={config.printerConfig.paperFormatId || ''}
+              onChange={e => onUpdatePrinterConfig({ paperFormatId: parseInt(e.target.value) })}
+            >
+              <option value="" disabled>{t('settings.selectPaperFormat')}</option>
+              {paperFormats.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </Select>
           </div>
 
           <div className="config-field">
@@ -319,185 +209,22 @@ export function SettingsPanel({
             </p>
           </div>
 
-          {/* Paper Size Section */}
+          <Field label={t('settings.paperWidth')} hint={t('settings.endlessRollHint')} {...mm('paperWidthMm', 10, 300)} />
+          <Field label={t('settings.cupsServerUrl')} placeholder={t('settings.cupsPlaceholder')} hint={t('settings.cupsHint')}
+            value={config.printerConfig.cupsUrl} onChange={e => onUpdatePrinterConfig({ cupsUrl: e.target.value })} />
+          <Field label={t('settings.printerName')} placeholder={t('settings.printerNamePlaceholder')} hint={t('settings.printerNameHint')}
+            value={config.printerConfig.printerName} onChange={e => onUpdatePrinterConfig({ printerName: e.target.value })} />
+
           <div className="border-t border-border pt-3 mt-3">
-            <Label className="config-label mb-2 block">
-              {t('settings.paperSize')}
-            </Label>
-            
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              <div className="config-field">
-                <Label className="config-label text-xs">{t('settings.paperWidth')}</Label>
-                <Input
-                  type="number"
-                  min={10}
-                  max={300}
-                  value={config.printerConfig.paperWidthMm}
-                  onChange={e =>
-                    onUpdatePrinterConfig({ paperWidthMm: parseInt(e.target.value) || 62 })
-                  }
-                  className="h-9 text-sm"
-                />
-              </div>
-              <div className="config-field">
-                <Label className="config-label text-xs">{t('settings.paperHeight')}</Label>
-                <Input
-                  type="number"
-                  min={10}
-                  max={500}
-                  value={config.printerConfig.paperHeightMm}
-                  onChange={e =>
-                    onUpdatePrinterConfig({ paperHeightMm: parseInt(e.target.value) || 100 })
-                  }
-                  disabled={config.printerConfig.endlessRoll}
-                  className="h-9 text-sm"
-                />
-              </div>
+            <Label className="config-label mb-2 block">{t('settings.labelCropping')}</Label>
+            <p className="text-xs text-muted-foreground mb-3">{t('settings.croppingHint')}</p>
+            <div className="grid grid-cols-3 gap-2 items-center">
+              <Field className="col-start-2" label={t('settings.top')} {...mm('cropMarginTop', 0, 50)} />
+              <Field className="col-start-1" label={t('settings.left')} {...mm('cropMarginLeft', 0, 50)} />
+              <Ruler className="w-6 h-6 text-muted-foreground justify-self-center" />
+              <Field label={t('settings.right')} {...mm('cropMarginRight', 0, 50)} />
+              <Field className="col-start-2" label={t('settings.bottom')} {...mm('cropMarginBottom', 0, 50)} />
             </div>
-            
-            <label className="flex items-center gap-2 cursor-pointer">
-              <Checkbox
-                checked={config.printerConfig.endlessRoll}
-                onCheckedChange={checked => 
-                  onUpdatePrinterConfig({ endlessRoll: checked === true })
-                }
-              />
-              <span className="text-sm">{t('settings.endlessRollLabel')}</span>
-            </label>
-            
-            <p className="text-xs text-muted-foreground mt-2">
-              {t('settings.endlessRollHint')}
-            </p>
-          </div>
-
-          {/* CUPS Direct Printing Section */}
-          <div className="border-t border-border pt-3 mt-3">
-            <Label className="config-label mb-2 block">
-              {t('settings.directPrinting')}
-            </Label>
-            
-            <div className="config-field mb-3">
-              <Label className="config-label text-xs">{t('settings.cupsServerUrl')}</Label>
-              <Input
-                type="text"
-                placeholder={t('settings.cupsPlaceholder')}
-                value={config.printerConfig.cupsUrl}
-                onChange={e => onUpdatePrinterConfig({ cupsUrl: e.target.value })}
-                className="h-9 text-sm"
-              />
-            </div>
-            
-            <label className="flex items-center gap-2 cursor-pointer">
-              <Checkbox
-                checked={config.printerConfig.enableDirectPrint}
-                onCheckedChange={checked => 
-                  onUpdatePrinterConfig({ enableDirectPrint: checked === true })
-                }
-              />
-              <span className="text-sm">{t('settings.enableDirectPrint')}</span>
-            </label>
-            
-            <p className="text-xs text-muted-foreground mt-2">
-              {t('settings.cupsHint')}
-            </p>
-          </div>
-
-          <div className="config-field">
-            <Label className="config-label">{t('settings.printerName')}</Label>
-            <Input
-              type="text"
-              placeholder={t('settings.printerNamePlaceholder')}
-              value={config.printerConfig.printerName}
-              onChange={e => onUpdatePrinterConfig({ printerName: e.target.value })}
-              className="h-9 text-sm"
-            />
-            <p className="text-xs text-muted-foreground mt-1">
-              {t('settings.printerNameHint')}
-            </p>
-          </div>
-
-          <div className="border-t border-border pt-3 mt-3">
-            <Label className="config-label mb-2 block">
-              {t('settings.labelCropping')}
-            </Label>
-            
-            <label className="flex items-center gap-2 cursor-pointer mb-3">
-              <Checkbox
-                checked={config.printerConfig.disableCropping}
-                onCheckedChange={checked => 
-                  onUpdatePrinterConfig({ disableCropping: checked === true })
-                }
-              />
-              <span className="text-sm">{t('settings.disableCropping')}</span>
-            </label>
-            
-            {!config.printerConfig.disableCropping && (
-              <>
-                <p className="text-xs text-muted-foreground mb-3">
-                  {t('settings.croppingHint')}
-                </p>
-                
-                <div className="grid grid-cols-3 gap-2 items-center">
-                  {/* Top - centered */}
-                  <div />
-                  <div className="config-field">
-                    <Label className="config-label text-xs text-center block">{t('settings.top')}</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={config.printerConfig.cropMarginTop}
-                      onChange={e => onUpdatePrinterConfig({ cropMarginTop: parseInt(e.target.value) || 0 })}
-                      className="h-9 text-sm text-center"
-                    />
-                  </div>
-                  <div />
-                  
-                  {/* Left and Right */}
-                  <div className="config-field">
-                    <Label className="config-label text-xs text-center block">{t('settings.left')}</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={config.printerConfig.cropMarginLeft}
-                      onChange={e => onUpdatePrinterConfig({ cropMarginLeft: parseInt(e.target.value) || 0 })}
-                      className="h-9 text-sm text-center"
-                    />
-                  </div>
-                  <div className="flex items-center justify-center">
-                    <Ruler className="w-6 h-6 text-muted-foreground" />
-                  </div>
-                  <div className="config-field">
-                    <Label className="config-label text-xs text-center block">{t('settings.right')}</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={config.printerConfig.cropMarginRight}
-                      onChange={e => onUpdatePrinterConfig({ cropMarginRight: parseInt(e.target.value) || 0 })}
-                      className="h-9 text-sm text-center"
-                    />
-                  </div>
-                  
-                  {/* Bottom - centered */}
-                  <div />
-                  <div className="config-field">
-                    <Label className="config-label text-xs text-center block">{t('settings.bottom')}</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={config.printerConfig.cropMarginBottom}
-                      onChange={e => onUpdatePrinterConfig({ cropMarginBottom: parseInt(e.target.value) || 0 })}
-                      className="h-9 text-sm text-center"
-                    />
-                  </div>
-                  <div />
-                </div>
-                
-              </>
-            )}
           </div>
         </TabsContent>
 
@@ -507,65 +234,10 @@ export function SettingsPanel({
             {t('settings.uncheckToHide')}
           </p>
 
-          <div>
-            <Label className="config-label mb-2 block">{t('product.domestic')}</Label>
-            <div className="space-y-2">
-              {domesticProducts.map(product => {
-                const isExcluded = config.hiddenProducts.includes(product.code);
-                return (
-                  <label key={product.code} className="flex items-center gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={!isExcluded}
-                      onCheckedChange={() => toggleHidden(product.code)}
-                    />
-                    <span className="text-sm">{product.name}</span>
-                    <span className="text-xs text-muted-foreground">{product.cost.toFixed(2)}€</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <Label className="config-label mb-2 block">{t('product.international')}</Label>
-            <div className="space-y-2">
-              {internationalProducts.map(product => {
-                const isExcluded = config.hiddenProducts.includes(product.code);
-                return (
-                  <label key={product.code} className="flex items-center gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={!isExcluded}
-                      onCheckedChange={() => toggleHidden(product.code)}
-                    />
-                    <span className="text-sm">{product.name}</span>
-                    <span className="text-xs text-muted-foreground">{product.cost.toFixed(2)}€</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <Label className="config-label mb-2 block">{t('product.paket')}</Label>
-            {paketProducts ? (
-              <div className="space-y-2">
-                {paketProducts.map(product => {
-                  const code = paketCode(product);
-                  return (
-                    <label key={code} className="flex items-center gap-2 cursor-pointer">
-                      <Checkbox
-                        checked={!config.hiddenProducts.includes(code)}
-                        onCheckedChange={() => toggleHidden(code)}
-                      />
-                      <span className="text-sm">{product.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t(paketProducts === null ? 'product.paketUnavailable' : 'status.loading')}</p>
-            )}
-          </div>
+          <ProductToggles title={t('product.domestic')} products={products.filter(p => p.domestic)} hidden={config.hiddenProducts} onToggle={toggleHidden} />
+          <ProductToggles title={t('product.international')} products={products.filter(p => !p.domestic)} hidden={config.hiddenProducts} onToggle={toggleHidden} />
+          <ProductToggles title={t('product.paket')} products={(paketProducts ?? []).map(p => ({ code: paketCode(p), name: p.name }))} hidden={config.hiddenProducts} onToggle={toggleHidden} />
+          {!paketProducts && <p className="text-xs text-muted-foreground">{t(paketProducts === null ? 'product.paketUnavailable' : 'status.loading')}</p>}
         </TabsContent>
 
         {/* ----- EMAIL INTAKE TAB ----- */}

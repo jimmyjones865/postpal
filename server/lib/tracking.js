@@ -3,6 +3,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { logger } from './logger.js';
+import { writeJson } from './json-file.js';
 import { berlinDay } from './config.js';
 
 export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
@@ -36,10 +37,7 @@ export function createTracker({
     loaded = true;
   }
 
-  async function save() {
-    await fs.writeFile(file + '.tmp', JSON.stringify(state, null, 2));
-    await fs.rename(file + '.tmp', file);
-  }
+  const save = () => writeJson(file, state);
 
   async function check(id) {
     const res = await fetchFn(URL + encodeURIComponent(id), { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'DHL-API-Key': apiKey, accept: 'application/json' } });

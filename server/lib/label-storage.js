@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { logger } from './logger.js';
+import { writeJson } from './json-file.js';
 
 const METADATA_FILENAME = 'labels.json';
 
@@ -15,16 +16,6 @@ export function createLabelStorage(storagePath) {
   
   // Sequential write queue to prevent race conditions
   let writeQueue = Promise.resolve();
-
-  /**
-   * Atomic JSON write: writes to temp file, then renames.
-   * This prevents corruption from interrupted writes.
-   */
-  async function atomicWriteJson(filepath, data) {
-    const tempPath = filepath + '.tmp';
-    await fs.writeFile(tempPath, JSON.stringify(data, null, 2));
-    await fs.rename(tempPath, filepath);
-  }
 
   /**
    * Ensures the storage directory exists.
@@ -52,7 +43,7 @@ export function createLabelStorage(storagePath) {
         logger.warn('[Storage] Recovered metadata from temp file');
         const metadata = JSON.parse(tempData);
         // Save recovered data properly
-        await atomicWriteJson(metadataFile, metadata);
+        await writeJson(metadataFile, metadata);
         return metadata;
       } catch (recoveryErr) {
         logger.error('[Storage] Failed to read metadata:', err);
@@ -70,7 +61,7 @@ export function createLabelStorage(storagePath) {
     const run = writeQueue.then(async () => {
       const metadata = await loadMetadata();
       const result = await mutate(metadata);
-      await atomicWriteJson(metadataFile, metadata);
+      await writeJson(metadataFile, metadata);
       return result;
     });
     writeQueue = run.catch(() => {});

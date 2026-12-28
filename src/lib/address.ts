@@ -12,6 +12,17 @@ export interface ParsedAddress {
   warnings: string[];     // Parsing warnings/issues
 }
 
+/** Fields as the API takes them; country = ISO3. */
+export const toReceiver = (p: ParsedAddress, country: string) => ({
+  name: p.name,
+  additionalName: p.additionalName || undefined,
+  addressLine1: p.street,
+  addressLine2: p.addressLine2 || undefined,
+  postalCode: p.zip,
+  city: p.city,
+  country,
+});
+
 export function formatParsedAddress(parsed: ParsedAddress): string {
   const lines: string[] = [];
   

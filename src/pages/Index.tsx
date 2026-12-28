@@ -20,10 +20,9 @@ import { Input } from '@/components/ui/input';
 import { StoredLabel, Upgrade } from '@/services/labelService';
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 
 const Index = () => {
-  const { t } = useTranslation();
   const {
     config,
     isLoaded,
@@ -84,7 +83,7 @@ const Index = () => {
   };
 
   const { purchasedLabelId, voucherId, trackId, isPrinting, purchase } = useLabelPurchase(
-    config!, products, isConfigured, recipientAddress
+    !!(config?.printerConfig.cupsUrl && config.printerConfig.printerName), products, isConfigured, recipientAddress
   );
 
   const paket = usePaket(parsedRecipient.country);
@@ -197,7 +196,7 @@ const Index = () => {
               </div>
 
               {/* Result panel */}
-              <LabelResult parsedRecipient={parsedRecipient} purchasedLabelId={purchasedLabelId} voucherId={voucherId} trackId={trackId} printerConfig={config.printerConfig} />
+              <LabelResult parsedRecipient={parsedRecipient} purchasedLabelId={purchasedLabelId} voucherId={voucherId} trackId={trackId} />
             </div>
 
             {/* Product selector */}
@@ -213,7 +212,7 @@ const Index = () => {
                 <History className="w-4 h-4 text-primary" />
                 <h2 className="font-semibold text-sm">{t('history.printHistory')}</h2>
               </div>
-              <LabelHistory labels={labels} isLoading={labelsLoading} error={labelsError} onRefresh={refreshLabels} onDelete={removeLabel} onRefund={refundLabel} onCheckRefund={checkRefund} onLink={linkLabel} onUpgrade={startUpgrade} printerConfig={config.printerConfig} trackedCodes={trackedCodes} />
+              <LabelHistory labels={labels} isLoading={labelsLoading} error={labelsError} onRefresh={refreshLabels} onDelete={removeLabel} onRefund={refundLabel} onCheckRefund={checkRefund} onLink={linkLabel} onUpgrade={startUpgrade} trackedCodes={trackedCodes} />
             </div>
           </TabsContent>
           

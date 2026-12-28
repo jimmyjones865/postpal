@@ -1,22 +1,20 @@
 import express from 'express';
 import { logger } from '../lib/logger.js';
-import { cropPdfWithPadding } from '../lib/pdf-cropper.js';
-import { buyLabel, recoverLabel } from '../lib/purchase.js';
+import { buyLabel, letterSender, missingSender, recoverLabel } from '../lib/purchase.js';
+import { loadTables, tablesOn } from '../lib/postage.js';
+import { berlinDay } from '../lib/config.js';
 import { parseOrderIds } from '../lib/order-labels.js';
 import { orderIdsOf } from '../lib/events.js';
 
-/**
- * Creates the labels router for CRUD and purchase operations.
- * 
- * @param {Object} storage - Label storage instance
- * @param {Object} dhlClient - DHL API client instance
- * @param {Function} getCredentials - Function to get API credentials
- * @param {Function} print - Prints a stored label
- * @param {Object} orderLabels - CM order ↔ label links (lib/order-labels.js)
- * @returns {express.Router} Labels router
- */
-export function createLabelsRouter(storage, dhlClient, getCredentials, print, orderLabels) {
+/** Labels: list, PDF, print, delete, refund, order links, purchase. print(id), crop(label): lib/print-label.js. */
+export function createLabelsRouter({ storage, dhlClient, getCredentials, settings, print, crop, orderLabels }) {
   const router = express.Router();
+
+  /** Today's product → { productCode, productName, priceInCents } | null. */
+  async function productNow(code) {
+    const p = tablesOn(await loadTables(), berlinDay()).products.find(p => p.code === code);
+    return p ? { productCode: p.code, productName: p.name, priceInCents: Math.round(p.cost * 100) } : null;
+  }
 
   /** DHL refund, stored on the label. → { label } or { error, status, details }. */
   async function refund(label) {
@@ -78,39 +76,16 @@ export function createLabelsRouter(storage, dhlClient, getCredentials, print, or
   });
 
   /**
-   * GET /labels/:id/pdf - Download a label PDF (with optional 4-direction cropping)
+   * GET /labels/:id/pdf - Label PDF as DHL made it; ?cropped=1 → cropped to the settings' margins
    */
   router.get('/:id/pdf', async (req, res) => {
     try {
-      const { print, cropTop, cropRight, cropBottom, cropLeft } = req.query;
-      
       const label = await storage.getLabel(req.params.id);
-      if (!label) {
-        return res.status(404).json({ error: 'Label not found' });
-      }
-
-      let pdfBuffer = await storage.getLabelPdf(label);
-
-      // Apply 4-direction cropping for print mode
-      if (print === '1') {
-        try {
-          const parseMargin = v => { const n = parseFloat(v); return isNaN(n) ? 5 : n; };
-          pdfBuffer = await cropPdfWithPadding(
-            pdfBuffer,
-            parseMargin(cropTop),
-            parseMargin(cropRight),
-            parseMargin(cropBottom),
-            parseMargin(cropLeft)
-          );
-          logger.info('[Labels] PDF cropped for printing');
-        } catch (err) {
-          logger.error('[Labels] Crop failed, sending original:', err.message);
-        }
-      }
-
+      if (!label) return res.status(404).json({ error: 'Label not found' });
+      const pdf = req.query.cropped === '1' ? await crop(label) : await storage.getLabelPdf(label);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${label.filename}"`);
-      res.send(pdfBuffer);
+      res.send(pdf);
     } catch (err) {
       logger.error('[Labels] PDF error:', err);
       res.status(500).json({ error: 'Failed to get PDF' });
@@ -227,17 +202,22 @@ export function createLabelsRouter(storage, dhlClient, getCredentials, print, or
    */
   router.post('/purchase', async (req, res) => {
     try {
-      const { sender, receiver, productCode, productName, priceInCents, pageFormatId, recipientAddress } = req.body;
-      if (!sender || !receiver || !productCode || priceInCents === undefined || !recipientAddress) {
+      const { receiver, productCode, recipientAddress } = req.body;
+      if (!receiver || !productCode || !recipientAddress) {
         return res.status(400).json({ error: 'Missing required fields' });
       }
+
+      const missing = missingSender(settings);
+      if (missing.length) return res.status(400).json({ error: `Sender incomplete: ${missing.join(', ')}` });
+      const product = await productNow(productCode);
+      if (!product) return res.status(400).json({ error: `Unknown product ${productCode}` });
 
       const link = await orderLink(req.body);
       if (link.error) return res.status(400).json({ error: link.error });
       const meta = link.ids.length ? { cmOrderId: link.ids[0], cmOrderIds: link.ids } : {};
 
       const result = await buyLabel({ storage, dhlClient, credentials: getCredentials() },
-        { sender, receiver, productCode, productName, priceInCents, pageFormatId, recipientAddress, meta });
+        { ...letterSender(settings), ...product, receiver, recipientAddress, meta });
       if (!result.success) {
         const { status, ...body } = result;
         return res.status(status).json({ ...body, status });
@@ -254,12 +234,12 @@ export function createLabelsRouter(storage, dhlClient, getCredentials, print, or
    */
   router.post('/recover', async (req, res) => {
     try {
-      const { shopOrderId, productCode, productName, recipientAddress } = req.body;
+      const { shopOrderId, productCode, recipientAddress } = req.body;
       if (!shopOrderId || !productCode || !recipientAddress) {
         return res.status(400).json({ error: 'Missing required fields' });
       }
       const result = await recoverLabel({ storage, dhlClient, credentials: getCredentials() },
-        { shopOrderId: String(shopOrderId), productCode, productName, priceInCents: req.body.priceInCents, recipientAddress });
+        { shopOrderId: String(shopOrderId), productCode, ...await productNow(productCode), recipientAddress });
       if (!result.success) {
         const { status, ...body } = result;
         return res.status(status).json({ ...body, status });

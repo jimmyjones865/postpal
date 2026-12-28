@@ -3,6 +3,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { envNum, berlinDay } from './config.js';
+import { writeJson } from './json-file.js';
 
 export const MIN_TOPUP_CENTS = 1000; // DHL minimum; below it DHL answers quotaExceeded
 export const TOPUP_MAX_CENTS = Math.round(envNum('TOPUP_MAX_EUR', 50) * 100);
@@ -34,11 +35,8 @@ export function createTopupLedger(dir) {
   function save() {
     const cutoff = Date.now() - KEEP_MS;
     entries = entries.filter(e => Date.parse(e.at) >= cutoff);
-    const snapshot = JSON.stringify(entries, null, 2);
-    writing = writing.then(async () => {
-      await fs.writeFile(`${file}.tmp`, snapshot);
-      await fs.rename(`${file}.tmp`, file);
-    });
+    const snapshot = structuredClone(entries);
+    writing = writing.then(() => writeJson(file, snapshot));
     return writing;
   }
 

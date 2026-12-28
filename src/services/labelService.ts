@@ -1,4 +1,3 @@
-import { PrinterConfig } from '@/types/shipping';
 
 const API_BASE = '/api';
 
@@ -49,7 +48,7 @@ export interface OrderLink {
   replaceLabelId?: string;
 }
 
-interface DhlAddress {
+export interface DhlAddress {
   name: string;
   email?: string;
   additionalName?: string;
@@ -60,13 +59,10 @@ interface DhlAddress {
   country: string;
 }
 
+/** Sender, price and page format are the server's */
 export interface PurchaseParams extends OrderLink {
-  sender: DhlAddress;
   receiver: DhlAddress;
   productCode: string;
-  productName: string;
-  priceInCents: number;
-  pageFormatId: number;
   recipientAddress: string;
 }
 
@@ -115,7 +111,7 @@ export function purchaseLabel(params: PurchaseParams): Promise<PurchaseResult> {
 }
 
 /** Fetches and stores the label of an earlier checkout whose outcome was unclear. */
-export function recoverLabel(params: { shopOrderId: string; productCode: string; productName: string; priceInCents?: number; recipientAddress: string } & OrderLink): Promise<PurchaseResult> {
+export function recoverLabel(params: { shopOrderId: string; productCode: string; recipientAddress: string } & OrderLink): Promise<PurchaseResult> {
   return postLabel('recover', params);
 }
 
@@ -150,39 +146,19 @@ export function getLabelPdfUrl(id: string): string {
   return `${API_BASE}/labels/${id}/pdf`;
 }
 
-function getCroppedPdfUrl(id: string, config: PrinterConfig): string {
-  const { cropMarginTop, cropMarginRight, cropMarginBottom, cropMarginLeft } = config;
-  return `${API_BASE}/labels/${id}/pdf?print=1&cropTop=${cropMarginTop}&cropRight=${cropMarginRight}&cropBottom=${cropMarginBottom}&cropLeft=${cropMarginLeft}`;
+/** Prints a stored label on the CUPS printer from the settings. */
+export async function printLabel(id: string): Promise<void> {
+  await json(await post(`/labels/${id}/print`));
 }
 
-/**
- * Prints a stored label: direct to CUPS if configured, otherwise via the browser print dialog.
- *
- * @throws Error if the CUPS print job fails
- */
-export async function printLabel(labelId: string, config: PrinterConfig): Promise<void> {
-  if (!config.enableDirectPrint || !config.cupsUrl) {
-    const printWindow = window.open(getCroppedPdfUrl(labelId, config), '_blank');
-    printWindow?.addEventListener('load', () => printWindow.print());
-    return;
-  }
-
-  await json(await post(`/labels/${labelId}/print`));
-}
-
-/**
- * Downloads the cropped label PDF.
- */
-export async function downloadLabel(labelId: string, config: PrinterConfig): Promise<void> {
-  const response = await fetch(getCroppedPdfUrl(labelId, config));
-  if (!response.ok) {
-    throw new Error('Download failed');
-  }
-
+/** Downloads the PDF cropped to the settings' margins. */
+export async function downloadLabel(id: string): Promise<void> {
+  const response = await fetch(`${getLabelPdfUrl(id)}?cropped=1`);
+  if (!response.ok) await json(response);
   const url = URL.createObjectURL(await response.blob());
   const a = document.createElement('a');
   a.href = url;
-  a.download = `label-${labelId}.pdf`;
+  a.download = `label-${id}.pdf`;
   a.click();
   URL.revokeObjectURL(url);
 }

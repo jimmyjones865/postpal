@@ -9,7 +9,7 @@ import { pushAddress, pushPostage } from './sales.js';
 import { letterTrackId, TRACK_URL } from './tracking.js';
 
 // States where no purchase is open or unclear: anything else could still get (or already have) a second paid label
-const LINKABLE = new Set(['bought', 'skipped', 'failed', 'dry-run', 'check-manually']);
+const LINKABLE = new Set(['bought', 'skipped', 'failed', 'dry-run']);
 const isLetter = l => l.provider !== 'dhl-paket';
 // Money gone: never refunded, or DHL declined
 const isSpent = l => !l.refund || l.refund.state === 'rejected';

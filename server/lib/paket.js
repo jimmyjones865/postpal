@@ -4,10 +4,12 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { logger } from './logger.js';
+import { writeJson } from './json-file.js';
 import { topHeader, dkimPasses } from './cm-email.js';
-import { getCountryCode, EU_ISO3 } from './country-codes.js';
+import { EU_ISO3 } from './country-codes.js';
 import { catalogPrice } from './dhl-private-api.js';
 import { berlinDay } from './config.js';
+import { letterSender } from './purchase.js';
 import { archiveMails } from './mail-archive.js';
 import { pushPostage, paketPostageEur } from './sales.js';
 import { pushEvents } from './events.js';
@@ -105,9 +107,7 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
     for (const map of [state.orders, state.carts]) {
       for (const [id, o] of Object.entries(map)) if (Date.parse(o.at) < cutoff) delete map[id];
     }
-    const tmp = `${statePath}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(state, null, 2));
-    await fs.rename(tmp, statePath);
+    await writeJson(statePath, state);
   }
 
   // Relative: in-app buttons stay on whatever host the UI was opened on
@@ -207,8 +207,7 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
   }
 
   function senderAddress() {
-    const s = settings.get().senderAddress;
-    return toPakAddress({ name: s.name, additionalName: s.company, addressLine1: s.street, postalCode: s.postalCode, city: s.city, country: getCountryCode(s.country) || 'DEU' });
+    return toPakAddress(letterSender(settings).sender);
   }
 
   /**

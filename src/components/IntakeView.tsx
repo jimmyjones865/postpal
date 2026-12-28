@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpCircle, CreditCard, ExternalLink, Inbox, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { IntakeOrder, Upgrade, fixAddress, getIntake, submitPaketCart } from '@/services/labelService';
-import { useTranslation } from '@/hooks/useTranslation';
+import { t } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { when } from '@/lib/when';
+import { useLiveData } from '@/hooks/useLiveData';
 import { TrackingStatus } from '@/components/TrackingStatus';
-
-const REFRESH_MS = 30_000;
 
 const STATUS_COLOR: Record<string, string> = {
   bought: 'text-[#a3be8c] border-[#a3be8c]/40',
@@ -21,12 +21,8 @@ const STATUS_COLOR: Record<string, string> = {
   skipped: 'text-muted-foreground border-border',
   'dry-run': 'text-primary border-primary/40',
 };
-// Everything else (uncertain, retry, queued, processing, …) = in progress
+// Everything else (uncertain, retry, processing, …) = in progress
 const statusColor = (s: string) => STATUS_COLOR[s] || 'text-[#ebcb8b] border-[#ebcb8b]/40';
-
-const when = (iso: string) => new Date(iso).toLocaleString('de-DE', {
-  timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-});
 
 function OrderDetails({ order }: { order: IntakeOrder }) {
   if (!order.recipientAddress && !order.items.length) return null;
@@ -40,7 +36,6 @@ function OrderDetails({ order }: { order: IntakeOrder }) {
 
 /** Skipped CM order: edit the address, server re-runs the mail checks; 400 reason shown inline. */
 function FixAddress({ order, onDone }: { order: IntakeOrder; onDone: () => void }) {
-  const { t } = useTranslation();
   const [text, setText] = useState(order.recipientAddress || '');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -71,32 +66,11 @@ function FixAddress({ order, onDone }: { order: IntakeOrder; onDone: () => void 
   );
 }
 
-/** CM intake + Paket orders. Refreshes every 30 s while the tab is open (Radix unmounts inactive tabs). */
+/** CM intake + Paket orders. */
 export function IntakeView({ onUpgrade }: { onUpgrade: (u: Upgrade) => void }) {
-  const { t } = useTranslation();
-  const [data, setData] = useState<{ dryRun: boolean; orders: IntakeOrder[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { data, error, loading, load } = useLiveData(getIntake);
   const [cartId, setCartId] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setData(await getIntake());
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-    const timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [load]);
 
   const submitCart = async () => {
     setSubmitting(true);
@@ -128,11 +102,9 @@ export function IntakeView({ onUpgrade }: { onUpgrade: (u: Upgrade) => void }) {
           <CreditCard className="w-4 h-4 text-primary" />
           <h2 className="font-semibold text-sm">{t('intake.toPay')} ({toPay.length})</h2>
           {toPay.length > 1 && (
-            <Button asChild size="sm" className="h-8 ml-auto">
-              <a href="/api/paket/pay-all" target="_blank" rel="noopener noreferrer">
-                {t('intake.payAll', { count: toPay.length })}
-              </a>
-            </Button>
+            <ButtonLink size="sm" className="h-8 ml-auto" href="/api/paket/pay-all">
+              {t('intake.payAll', { count: toPay.length })}
+            </ButtonLink>
           )}
           <Button variant="ghost" size="sm" className={cn('h-7 px-2', toPay.length <= 1 && 'ml-auto')} onClick={load} disabled={loading} title={t('history.retry')}>
             <RefreshCw className={cn('w-3 h-3', loading && 'animate-spin')} />
@@ -151,12 +123,10 @@ export function IntakeView({ onUpgrade }: { onUpgrade: (u: Upgrade) => void }) {
                     {!!o.carts && ` · ${t('intake.cartsOpened', { count: o.carts })}`}
                   </div>
                 </div>
-                <Button asChild size="sm" className="h-9">
-                  <a href={o.payUrl} target="_blank" rel="noopener noreferrer">
-                    <CreditCard className="w-4 h-4 mr-2" />
-                    {t('intake.pay')}
-                  </a>
-                </Button>
+                <ButtonLink size="sm" className="h-9" href={o.payUrl}>
+                  <CreditCard className="w-4 h-4 mr-2" />
+                  {t('intake.pay')}
+                </ButtonLink>
               </div>
               <OrderDetails order={o} />
             </div>
