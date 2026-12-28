@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { estimatePostage, decideTables } from '../lib/postage.js';
+import { decide } from '../lib/cm-email.js';
 
 const tables = {
   costTable: JSON.parse(readFileSync(new URL('../cm-shipping.json', import.meta.url))),
@@ -54,4 +55,24 @@ test('decideTables: fee by order day, price by today', () => {
 test('next tables: every mapped letter code is a product', () => {
   const { costTable, products } = tables.next;
   for (const [fee, code] of Object.entries(costTable)) if (typeof code === 'string') assert.ok(products.some(p => p.code === code), fee);
+});
+
+test('around the price switch old and new fees both give their product', () => {
+  const DE = ['A B', 'Teststr. 1', '10115 Berlin', 'Deutschland'];
+  const FR = ['A B', '12 rue de Test', '75001 Paris', 'France'];
+  for (const day of ['2026-12-31T12:00:00Z', '2027-01-01T08:00:00Z']) {
+    const t = decideTables(tables, day, new Date(day));
+    for (const { costTable } of [tables, tables.next]) {
+      const buy = (fee, addressLines) => decide({ subjectOrderId: '1', orderId: '1', costEur: fee, addressLines }, { ...t, boughtToday: 0, dailyCap: 9 });
+      for (const [fee, code] of Object.entries(costTable)) {
+        if (typeof code !== 'string') continue;
+        const { domestic } = tables.products.find(p => p.code === code);
+        assert.equal(buy(fee, domestic ? DE : FR).product?.code, code, `${day} ${fee}`);
+      }
+      for (const [zone, lines] of [['DEU', DE], ['EU', FR]]) for (const [fee, code] of Object.entries(costTable.paket[zone])) {
+        const { paket } = buy(fee, lines);
+        assert.equal([paket?.productId, paket?.insurance].filter(Boolean).join('.'), code, `${day} ${zone} ${fee}`);
+      }
+    }
+  }
 });

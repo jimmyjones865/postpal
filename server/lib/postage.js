@@ -32,9 +32,11 @@ export function tablesOn(tables, day) {
   return { costTable: t.costTable, products: t.products };
 }
 
-/** For a label bought now: fee → product by the order's day (CM's fee then), product price by today's (what Internetmarke charges). */
+/** For a label bought now: fee → product by the order's day, product price by today's (what Internetmarke charges). otherCostTable = the other period's fees, null without postage-next.json. */
 export function decideTables(tables, orderedAt, now = new Date()) {
-  return { costTable: tablesOn(tables, berlinDay(orderedAt ?? now)).costTable, products: tablesOn(tables, berlinDay(now)).products };
+  const { costTable } = tablesOn(tables, berlinDay(orderedAt ?? now));
+  const otherCostTable = !tables.next ? null : costTable === tables.costTable ? tables.next.costTable : tables.costTable;
+  return { costTable, otherCostTable, products: tablesOn(tables, berlinDay(now)).products };
 }
 
 const cents = eur => Math.round(eur * 100);

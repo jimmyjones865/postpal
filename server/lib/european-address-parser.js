@@ -22,7 +22,7 @@ const ZIP_PATTERNS = {
   uk: { pattern: /\b([A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2})\b/i, country: 'Vereinigtes Königreich' },
   
   // Netherlands: 4 digits + 2 letters (1234 AB or 1234AB)
-  dutch: { pattern: /\b(\d{4}\s?[A-Z]{2})\b/i, country: 'Niederlande' },
+  dutch: { pattern: /\b(\d{4}\s?[A-Z]{2})(?!\p{L})/iu, country: 'Niederlande' },
   
   // Poland: 2 digits-3 digits (00-000)
   polish: { pattern: /\b(\d{2}-\d{3})\b/, country: 'Polen' },
@@ -140,13 +140,13 @@ const ADDITIONAL_LINE_PREFIXES = [
   /^attn\.?\s*:?\s*/i,
   /^attention\s*:?\s*/i,
   /^app\.?\s+/i,          // Apartment
-  /^apt\.?\s*/i,
-  /^apartment\s*/i,
-  /^wohnung\s*/i,
-  /^whg\.?\s*/i,
-  /^etage\s*/i,
-  /^stock\s*/i,
-  /^floor\s*/i,
+  /^apt\b\.?\s*/i,
+  /^(apartment|appartement|appt|lgh|lägenhet)\b\.?\s*/i,
+  /^wohnung\b\s*/i,
+  /^whg\b\.?\s*/i,
+  /^etage\b\s*/i,
+  /^stock\b\s*/i,
+  /^floor\b\s*/i,
   /^og\s*$/i,             // Obergeschoss
   /^ug\s*$/i,             // Untergeschoss
   /^eg\s*$/i,             // Erdgeschoss
@@ -156,7 +156,7 @@ const ADDITIONAL_LINE_PREFIXES = [
   /^p\.?\s?o\.?\s?box\s*/i,
   /^boîte\s+postale/i,    // French P.O. Box
   /^casella\s+postale/i,  // Italian P.O. Box
-  /^apartado\s*/i,        // Spanish P.O. Box
+  /^apartado\b\s*/i,        // Spanish P.O. Box
   /^unit\s+/i,
   /^suite\s+/i,
   /^ste\.?\s+/i,
@@ -346,7 +346,7 @@ export function parseAddress(rawAddress) {
   // ============ STEP 2: Find ZIP + City ============
   let zipCityLineIndex = -1;
   for (let i = workingLines.length - 1; i >= 0; i--) {
-    const zipCity = extractZipAndCity(workingLines[i]);
+    const zipCity = extractZipAndCity(workingLines[i], countryExplicit ? result.country : null);
     if (zipCity.zip) {
       result.zip = zipCity.zip;
       result.city = zipCity.city;
@@ -384,18 +384,12 @@ export function parseAddress(rawAddress) {
   }
 
   // ============ STEP 4: Find street line ============
-  let streetLineIndex = -1;
-  for (let i = 1; i < remainingLines.length; i++) {
-    if (looksLikeStreet(remainingLines[i])) {
-      result.street = normalizeStreet(remainingLines[i]);
-      streetLineIndex = i;
-      
-      // Check if street suffix is recognized
-      if (hasRecognizedStreetSuffix(remainingLines[i])) {
-        confidence += 20;
-      }
-      break;
-    }
+  // "Apt 4" also ends in a number: such a line is the street only when no other line can be
+  const streetLines = remainingLines.map((_, i) => i).slice(1).filter(i => looksLikeStreet(remainingLines[i]));
+  let streetLineIndex = streetLines.find(i => !isAdditionalLine(remainingLines[i])) ?? streetLines[0] ?? -1;
+  if (streetLineIndex !== -1) {
+    result.street = normalizeStreet(remainingLines[streetLineIndex]);
+    if (hasRecognizedStreetSuffix(remainingLines[streetLineIndex])) confidence += 20;
   }
 
   // If no obvious street found, use the last remaining line (before zip/city)
@@ -468,10 +462,12 @@ function detectCountry(text) {
 /**
  * Extract zip code and city from a line, with country inference
  */
-function extractZipAndCity(line) {
+function extractZipAndCity(line, explicitCountry) {
   const result = { zip: '', city: '', patternName: null, inferredCountry: null };
   
   for (const patternName of ZIP_PATTERN_ORDER) {
+    // "7100 La Louvière", "9021 Győr": two letters after four digits are a postcode only in the Netherlands
+    if (patternName === 'dutch' && explicitCountry && explicitCountry !== 'Niederlande') continue;
     const { pattern, country } = ZIP_PATTERNS[patternName];
     const match = line.match(pattern);
     if (match) {

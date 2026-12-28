@@ -16,10 +16,11 @@ GlobalWorkerOptions.workerSrc = path.resolve(
   '../node_modules/pdfjs-dist/legacy/build/pdf.worker.js'
 );
 
+// Trailing slash: pdfjs appends the file name as is
 // CMaps for international text encoding
-const CMAP_URL = path.resolve(__dirname, '../node_modules/pdfjs-dist/cmaps/');
+const CMAP_URL = path.resolve(__dirname, '../node_modules/pdfjs-dist/cmaps') + '/';
 // Standard fonts fallback
-const STANDARD_FONT_DATA_URL = path.resolve(__dirname, '../node_modules/pdfjs-dist/standard_fonts/');
+const STANDARD_FONT_DATA_URL = path.resolve(__dirname, '../node_modules/pdfjs-dist/standard_fonts') + '/';
 
 /**
  * PDF Cropper for Deutsche Post shipping labels

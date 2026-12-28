@@ -1,6 +1,9 @@
 import ipp from 'ipp';
 import { logger } from './logger.js';
 
+// ipp has no timeout of its own; a print server that never answers would block every later order
+const TIMEOUT_MS = 30_000;
+
 /**
  * CUPS Printer utility for direct IPP printing
  * 
@@ -23,7 +26,8 @@ export async function sendToCups(pdfBuffer, cupsUrl, printerName, options = {}) 
     jobName = 'Shipping Label', 
     copies = 1,
     mediaWidthMm,
-    mediaHeightMm
+    mediaHeightMm,
+    timeoutMs = TIMEOUT_MS
   } = options;
   
   // Normalize URL - ensure no trailing slash
@@ -63,7 +67,13 @@ export async function sendToCups(pdfBuffer, cupsUrl, printerName, options = {}) 
       data: pdfBuffer
     };
     
+    const timer = setTimeout(() => {
+      logger.error('[CUPS] No answer');
+      resolve({ success: false, error: `print server did not answer within ${timeoutMs / 1000} s, may still print` });
+    }, timeoutMs);
+
     printer.execute('Print-Job', msg, (err, res) => {
+      clearTimeout(timer);
       if (err) {
         logger.error('[CUPS] Print error:', err.message);
         resolve({

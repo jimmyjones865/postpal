@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { initSales, flushSales, pushPostage, pushAddress, pushReprice, paketPostageEur } from '../lib/sales.js';
 import { pingIfTablesChanged } from '../lib/postage.js';
@@ -49,7 +50,8 @@ test('sales outbox: saved first, kept while turbosales is down or answers 404/5x
 
 test('pingIfTablesChanged: pings once per tables hash', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tables-'));
-  process.env.STATIC_PATH = new URL('../../public', import.meta.url).pathname;
+  // repo: public/ beside server/; image: inside it
+  process.env.STATIC_PATH = ['../../public', '../public'].map(p => new URL(p, import.meta.url).pathname).find(p => existsSync(path.join(p, 'products.json')));
   let pings = 0;
   const ping = async () => { pings++; };
   assert.equal(await pingIfTablesChanged(dir, ping), true);

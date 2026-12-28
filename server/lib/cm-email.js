@@ -32,7 +32,7 @@ export function itemBlock(items) {
  * Returns { ok: true, product, priceCents, receiver, recipientAddress } (letter), { ok: true, paket: { productId, insurance }, receiver, recipientAddress }
  * (DHL Paket: no cap, paid by hand) or { ok: false, reason }.
  */
-export function decide({ subjectOrderId, orderId, addressLines, costEur }, { costTable, products, boughtToday, dailyCap }) {
+function decideWith({ subjectOrderId, orderId, addressLines, costEur }, { costTable, products, boughtToday, dailyCap }) {
   if (!orderId) return { ok: false, reason: 'order ID not found in body' };
   if (orderId !== subjectOrderId) return { ok: false, reason: `subject order ${subjectOrderId} ≠ body order ${orderId}` };
   if (!addressLines) return { ok: false, reason: 'address block not found' };
@@ -89,4 +89,15 @@ export function decide({ subjectOrderId, orderId, addressLines, costEur }, { cos
   if (prepared.errors.length) return { ok: false, reason: prepared.errors.join('; ') };
 
   return { ok: true, product, priceCents, paket, receiver: paket ? prepared.receiver : receiver, recipientAddress: addressLines.join('\n') };
+}
+
+/**
+ * decideWith on the order day's fees, then on the other price period's: an order placed before a price switch can arrive after it,
+ * and CM may switch its fees on another day than DHL. A fee in both tables is told apart by the destination check.
+ */
+export function decide(mail, { otherCostTable, ...limits }) {
+  const first = decideWith(mail, limits);
+  if (first.ok || !otherCostTable) return first;
+  const other = decideWith(mail, { ...limits, costTable: otherCostTable });
+  return other.ok ? other : first;
 }
