@@ -1,19 +1,8 @@
-// Cardmarket order (parsed by intake from the ship mail) → label decision; header helpers for the DHL paid-mail check.
+// Cardmarket order (parsed by intake) → label decision.
 
 import { parseAddress } from './european-address-parser.js';
 import { prepareReceiver, pakLocker, NUMBER_REQUIRED } from './address-rules.js';
 import { getCountryCode, EU_ISO3 } from './country-codes.js';
-
-/** First (= added by the receiving server) instance of a header from a raw header block, unfolded. */
-export function topHeader(raw, name) {
-  const text = (raw?.toString() || '').replace(/\r?\n[ \t]+/g, ' ');
-  return text.match(new RegExp(`^${name}:[ \\t]*(.*)$`, 'im'))?.[1] ?? null;
-}
-
-/** Authentication-Results shows DKIM pass for domainRe (a regex source) or a subdomain of it. */
-export function dkimPasses(authResults, domainRe) {
-  return new RegExp(`\\bdkim=pass\\b[^;]*\\bheader\\.d=(?:[\\w-]+\\.)*${domainRe}(?=[\\s;]|$)`, 'i').test(authResults);
-}
 
 const MAX_ITEM_LINES = 5;
 
@@ -28,7 +17,7 @@ export function itemBlock(items) {
 }
 
 /**
- * Checks one parsed email against all no-buy rules.
+ * Checks one order against all no-buy rules.
  * Returns { ok: true, product, priceCents, receiver, recipientAddress } (letter), { ok: true, paket: { productId, insurance }, receiver, recipientAddress }
  * (DHL Paket: no cap, paid by hand) or { ok: false, reason }.
  */

@@ -1,4 +1,4 @@
-// CM shipping fee → label product + cost. The one mapping: label buying (cm-email decide) and turbosales' postage
+// CM shipping fee → label product + cost. The one mapping: label buying (cm-decide) and turbosales' postage
 // estimate for CM orders without a label (POST /api/postage/estimate) both read it.
 
 import fs from 'fs/promises';

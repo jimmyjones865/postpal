@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { estimatePostage, decideTables } from '../lib/postage.js';
-import { decide } from '../lib/cm-email.js';
+import { decide } from '../lib/cm-decide.js';
 
 const tables = {
   costTable: JSON.parse(readFileSync(new URL('../cm-shipping.json', import.meta.url))),

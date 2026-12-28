@@ -3,37 +3,20 @@
 // Order outcomes are notes on the order (GET /api/ship), not Discord posts: intake edits them into its one message per order.
 // alert = needs a hand (intake posts it as a new message too). System messages (top-up, settings, mail polling) still post here.
 
-import fs from 'fs/promises';
-import path from 'path';
-import { ImapFlow } from 'imapflow';
 import { logger } from './logger.js';
-import { writeJson } from './json-file.js';
-import { decide, itemBlock } from './cm-email.js';
-import { envNum, berlinDay } from './config.js';
-import { buyLabel, letterSender, missingSender, recoverLabel } from './purchase.js';
-import { printWithSettings } from './print-label.js';
+import { createCmBuyer } from './cm-buy.js';
+import { decide } from './cm-decide.js';
+import { createCmOrders } from './cm-orders.js';
+import { envNum } from './config.js';
+import { createDhlMailPoll } from './dhl-mail.js';
 import { notify } from './discord.js';
-import { pushPostage, pushAddress } from './sales.js';
-import { pushEvents } from './events.js';
-import { plzCityWarning } from './plz-check.js';
-import { TRACK_URL, letterTrackId } from './tracking.js';
-import { archiveFolderFromEnv } from './mail-archive.js';
-import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS, TOPUP_DAILY_MAX_CENTS, chargeErrorTitle } from './topups.js';
-import { pakProductName } from './paket.js';
 import { loadTables, decideTables } from './postage.js';
+import { missingSender } from './purchase.js';
+import { pushAddress } from './sales.js';
+import { MIN_TOPUP_CENTS, TOPUP_MAX_CENTS } from './topups.js';
 
-// Dedupe needs entries back to the 7-day lookback (IMAP SINCE is day-granular); 14 leaves margin
-const KEEP_MS = 14 * 86_400_000;
-// Statuses where DHL definitely took no money; everything else with a product counts toward the cap
-const NOT_SPENT = new Set(['dry-run', 'failed', 'retry']);
-// Looked up by shopOrderId each poll until bought or confirmed not bought
-const RECOVER = new Set(['uncertain', 'bought-unstored', 'interrupted', 'error']);
-// Gives DHL time to finish a checkout whose response was lost before a 404 is trusted
-const RECOVER_AFTER_MS = 60_000;
 // Accepted from intake, not processed yet: picked up by the next pass (mail data kept in the order)
 const WAITING = new Set(['received', 'retry']);
-// Carried from one status to the next: a retry order is processed again from them
-const KEEP = ['buyer', 'mail', 'soldPosted', 'manual', 'receivedAt', 'notes'];
 
 let stopping = false;
 let current = Promise.resolve();
@@ -46,20 +29,11 @@ export function stopCmIntake() {
   return current;
 }
 
-/** → { ship, pollNow }. Without MAIL_* no DHL paid-mail polling; orders from intake still work. */
-export function startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath, paket, createImap = opts => new ImapFlow(opts) }) {
+/** → { ship, fixAddress, editOrders, pollNow (tests) }. print(labelId). Without MAIL_* no DHL paid-mail polling; orders from intake still work. */
+export function startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath, paket, print }) {
   stopping = false;
-  const cfg = {
-    host: process.env.MAIL_SERVER,
-    port: envNum('MAIL_PORT', 993),
-    user: process.env.MAIL_USERNAME,
-    pass: process.env.MAIL_PASSWORD,
-    // Mail is moved to Archive quickly, so both are watched by default
-    folders: (process.env.MAIL_FOLDER || 'INBOX,Archive').split(',').map(f => f.trim()).filter(Boolean),
-    archiveFolder: archiveFolderFromEnv(),
-    itemsList: process.env.DISCORD_MESSAGE_ITEMS_LIST !== 'false',
-    pollMs: envNum('MAIL_POLL_SECONDS', 120) * 1000
-  };
+  const pollMs = envNum('MAIL_POLL_SECONDS', 120) * 1000;
+  const cfg = { itemsList: process.env.DISCORD_MESSAGE_ITEMS_LIST !== 'false' };
   const warned = new Set();
   const warnOnce = msg => { if (!warned.has(msg)) { warned.add(msg); logger.warn(msg); } };
 
@@ -76,291 +50,27 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     }
   }
   applySettings();
-  const mailOn = Boolean(cfg.host && cfg.user && cfg.pass);
-  if (!mailOn) logger.info('[CM] MAIL_SERVER/MAIL_USERNAME/MAIL_PASSWORD not set, no DHL paid-mail polling');
+  const pollDhlMails = paket ? createDhlMailPoll(paket) : null;
+  if (!pollDhlMails) logger.info('[CM] No DHL paid-mail polling (MAIL_SERVER/MAIL_USERNAME/MAIL_PASSWORD)');
 
-  const statePath = path.join(storagePath, 'cm-orders.json');
-  let state;
+  const store = createCmOrders(storagePath);
+  const { processOrder, recoverPending, orderFailed } = createCmBuyer({ store, cfg, storage, dhlClient, getCredentials, topups, settings, paket, print, isStopping: () => stopping });
   let running = false;
   let again = false;
   let failing = false;
-  let mailFailing = false;
 
   /** What live mode needs that is missing; checked once so a bad config can't top up and then fail every order. */
   function liveConfigProblems() {
     const c = getCredentials();
-    const missing = [
+    return [
       ...['apiKey', 'apiSecret', 'portokasseLogin', 'portokassePassword'].filter(k => !c[k]).map(k => `DHL ${k}`),
       ...missingSender(settings).map(k => `sender ${k}`)
     ];
-    return missing;
-  }
-
-  async function saveState() {
-    const cutoff = Date.now() - KEEP_MS;
-    for (const [id, o] of Object.entries(state.orders)) if (Date.parse(o.at) < cutoff) delete state.orders[id];
-    await writeJson(statePath, state);
-  }
-
-  async function loadState() {
-    try {
-      state = JSON.parse(await fs.readFile(statePath, 'utf8'));
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
-      // First start: only mail arriving from now on, never backfill
-      state = { startedAt: new Date().toISOString(), orders: {} };
-    }
-    const interrupted = Object.entries(state.orders).filter(([, o]) => o.status === 'processing');
-    for (const [id, order] of interrupted) {
-      order.status = 'interrupted';
-      await tell(id, `⚠️ CM ${id}: restart during purchase — checking DHL${order.shopOrderId ? ` (order ${order.shopOrderId})` : ''} on the next poll.`, true);
-    }
-    await saveState();
-  }
-
-  function boughtToday() {
-    const today = berlinDay();
-    return Object.values(state.orders)
-      .filter(o => o.productCode && !NOT_SPENT.has(o.status) && berlinDay(o.at) === today).length;
-  }
-
-  /** Order outcome line for intake (newest 10 kept). Never logged: the text can hold the address. */
-  async function tell(orderId, text, alert = false) {
-    const o = state.orders[orderId];
-    if (!o) return logger.warn(`[CM] Note for unknown order ${orderId} dropped`);
-    o.notes = [...(o.notes || []), { at: new Date().toISOString(), text, alert }].slice(-10);
-    await saveState();
-  }
-
-  async function record(orderId, status, detail) {
-    const prev = state.orders[orderId] || {};
-    const kept = Object.fromEntries(KEEP.filter(k => k in prev).map(k => [k, prev[k]]));
-    state.orders[orderId] = { status, at: new Date().toISOString(), ...kept, ...detail };
-    await saveState();
-  }
-
-  const eur = cents => (cents / 100).toFixed(2);
-
-  /** Balance too low for this label? Returns { needed, balance, accessToken }. Unknown balance → not needed + unknown. */
-  async function topupCheck(priceCents) {
-    if (!cfg.topupCents) return { needed: false };
-    // Forced refresh: the cached balance misses top-ups made on the Portokasse website
-    const token = await dhlClient.getAccessToken(getCredentials(), true);
-    const balance = token.walletBalance;
-    if (typeof balance !== 'number') return { needed: false, unknown: true };
-    return { needed: balance < priceCents, balance, accessToken: token.accessToken };
-  }
-
-  /** Tops up if needed. Never throws: a failed top-up must not block a label the balance still covers. */
-  async function maybeTopUp(priceCents) {
-    try {
-      const { needed, unknown, balance, accessToken } = await topupCheck(priceCents);
-      if (unknown) {
-        await notify('⚠️ Auto top-up skipped: DHL did not report the balance.');
-        return;
-      }
-      if (!needed) return;
-      const auto = await topups.todayCents('auto');
-      const all = await topups.todayCents();
-      const capHit = auto + cfg.topupCents > cfg.topupDailyMaxCents ? `auto top-up daily cap ${eur(cfg.topupDailyMaxCents)} €`
-        : all + cfg.topupCents > TOPUP_DAILY_MAX_CENTS ? `total top-up daily cap ${eur(TOPUP_DAILY_MAX_CENTS)} € (UI + auto)` : null;
-      if (capHit) {
-        if (state.topupCapNotified !== berlinDay()) {
-          state.topupCapNotified = berlinDay();
-          await saveState();
-          await notify(`⚠️ Auto top-up: ${capHit} reached, balance ${eur(balance)} €. Labels fail until you top up manually.`);
-        }
-        return;
-      }
-      const result = await topups.charge(dhlClient, accessToken, cfg.topupCents, 'auto');
-      if (!result.success) {
-        await notify(`🛑 Auto top-up ${eur(cfg.topupCents)} € failed: ${chargeErrorTitle(result)} — balance ${eur(balance)} €.`);
-        return;
-      }
-      const after = result.newBalance != null ? eur(result.newBalance) : '?';
-      await notify(`💶 Auto top-up ${eur(cfg.topupCents)} € → balance ${after} € (${eur(await topups.todayCents('auto'))} € auto today)`);
-    } catch (err) {
-      await notify(`🛑 Auto top-up error: ${err.message} — if the charge was sent, check Portokasse (it counts toward the daily cap).`);
-    }
-  }
-
-  /** parsed: intake's parse of the ship mail (or SOLD mail + typed address) + subjectOrderId. */
-  async function processOrder(subjectOrderId, buyer, parsed, tables) {
-    const n = parsed.itemCount ?? '?';
-    const decision = decide(parsed, { ...tables, boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
-    const plzWarning = decision.ok ? await plzCityWarning(decision.receiver) : null;
-    const summary = `${buyer}: ${n} item${n === 1 ? '' : 's'} @ ${parsed.totalEur ?? '?'} €${plzWarning ? `\n⚠️ ${plzWarning}` : ''}`;
-    const itemList = cfg.itemsList ? itemBlock(parsed.items) : '';
-    const soldPosted = Boolean(state.orders[subjectOrderId]?.soldPosted);
-    const say = (line, alert) => tell(subjectOrderId, `${line}${plzWarning ? `\n⚠️ ${plzWarning}` : ''}`, alert);
-    const rawAddress = parsed.addressLines?.join('\n') ?? '(none)';
-    // Shown in the UI intake view
-    const shown = { buyer, summary, itemList };
-
-    if (!decision.ok) {
-      await record(subjectOrderId, 'skipped', { reason: decision.reason, ...shown, recipientAddress: rawAddress });
-      await say(`🛑 CM ${subjectOrderId}: no label — ${decision.reason}\n\`\`\`\n${rawAddress}\n\`\`\``, true);
-      return;
-    }
-
-    const { product, priceCents, receiver, recipientAddress } = decision;
-    if (decision.paket) {
-      await paketOrder(subjectOrderId, { shown, buyer, summary, itemList, soldPosted, say, receiver, recipientAddress, ...decision.paket });
-      return;
-    }
-    if (cfg.dryRun) {
-      await record(subjectOrderId, 'dry-run', { productCode: product.code, productName: product.name, ...shown, recipientAddress });
-      const t = await topupCheck(priceCents).catch(err => ({ error: err.message }));
-      const topupNote = t.error ? `, top-up check failed: ${t.error}`
-        : t.unknown ? ', balance unknown (no top-up)'
-        : t.needed ? `, would top up ${eur(cfg.topupCents)} € (balance ${eur(t.balance)} €)` : '';
-      await say(`🧪 CM ${subjectOrderId}: would buy ${product.name} (${product.cost} €)${topupNote}\n\`\`\`\n${recipientAddress}\n\`\`\``);
-      return;
-    }
-
-    // Persisted before the DHL call; shopOrderId added once reserved, so a crash or lost response can be looked up
-    const prev = state.orders[subjectOrderId];
-    const base = { productCode: product.code, productName: product.name, postageEur: product.cost, tracked: !!product.tracked, recipientAddress, buyer, summary, itemList, attempts: prev?.attempts || 0 };
-    let shopOrderId = prev?.status === 'retry' ? prev.shopOrderId : undefined;
-    await record(subjectOrderId, 'processing', { ...base, shopOrderId });
-    await maybeTopUp(priceCents);
-
-    const result = await buyLabel({ storage, dhlClient, credentials: getCredentials() }, {
-      ...letterSender(settings),
-      shopOrderId,
-      beforeCheckout: async id => {
-        shopOrderId = id;
-        await record(subjectOrderId, 'processing', { ...base, shopOrderId });
-      },
-      receiver,
-      productCode: product.code,
-      productName: product.name,
-      priceInCents: priceCents,
-      recipientAddress,
-      meta: { cmOrderId: subjectOrderId }
-    }).catch(err => ({ success: false, error: err.message })); // thrown = before checkout (auth, cart init)
-
-    if (!result.success) {
-      shopOrderId = result.shopOrderId || shopOrderId;
-      const status = result.paid ? 'bought-unstored' : result.uncertain ? 'uncertain' : 'failed';
-      const head = status === 'failed' ? 'purchase failed'
-        : `label may be paid — looking up order ${shopOrderId} automatically, don't buy it manually`;
-      await record(subjectOrderId, status, { ...base, shopOrderId, error: result.error });
-      await say(`${status === 'failed' ? '🛑' : '⏳'} CM ${subjectOrderId}: ${head} — ${[result.error, result.details].filter(Boolean).join(' — ')}\n\`\`\`\n${recipientAddress}\n\`\`\``, true);
-      return;
-    }
-
-    await finishBought(subjectOrderId, { ...base, shopOrderId: result.label.shopOrderId }, result, `${product.name} ${product.cost} €`);
-  }
-
-  /** DHL Paket: no purchase here — an order awaiting manual payment via the pay link. Nothing is spent, so no cap. */
-  async function paketOrder(orderId, { shown, buyer, summary, itemList, soldPosted, say, receiver, recipientAddress, productId, insurance }) {
-    const productName = pakProductName(productId, insurance);
-    const price = await paket?.quote(productId, insurance, receiver.country);
-    const what = `${productName}${price != null ? ` (${price.toFixed(2)} €)` : ''}`;
-    if (!paket) {
-      await record(orderId, 'skipped', { reason: 'DHL Paket not configured', ...shown, recipientAddress });
-      await say(`🛑 CM ${orderId}: ${what} — DHL Paket not configured, buy it manually.`, true);
-      return;
-    }
-    if (cfg.dryRun) {
-      await record(orderId, 'dry-run', { paketProduct: productId, insurance, productName, ...shown, recipientAddress });
-      await say(`🧪 CM ${orderId}: would create ${what} pay link\n\`\`\`\n${recipientAddress}\n\`\`\``);
-      return;
-    }
-    const { order, existed, payMd, openCount, payAllMd } = await paket.addOrder({ id: orderId, source: 'cm', cmOrderId: orderId, productId, productName, insurance, receiver, recipientAddress, buyer, summary, itemList, soldPosted });
-    await record(orderId, 'paket', { paketProduct: productId, insurance, productName, ...shown, recipientAddress });
-    if (existed && order.status !== 'awaiting-pay') {
-      await say(`💳 CM ${orderId}: Paket order already exists (${order.status}) — nothing new to pay.`);
-      return;
-    }
-    const payAll = openCount > 1 ? `\n💳 All ${openCount} open in one payment: ${payAllMd}` : '';
-    await say(`💳 CM ${orderId}: ${what} — pay: ${payMd}${payAll}\n\`\`\`\n${recipientAddress}\n\`\`\``);
-  }
-
-  /** Records a stored label, prints it, posts ✅. */
-  async function finishBought(orderId, base, { label, newBalance }, what) {
-    await record(orderId, 'bought', { ...base, labelId: label.id });
-    pushPostage(orderId, base.postageEur, base.productName);
-    const trackId = base.tracked && letterTrackId(label);
-    pushEvents([{ orderKey: `cm:${orderId}`, kind: 'shipped', at: label.createdAt, ...(trackId && { detail: trackId }) }]);
-    const balance = newBalance != null ? `, balance ${(newBalance / 100).toFixed(2)} €` : '';
-    const p = await printWithSettings(storage, settings, label.id).catch(err => ({ success: false, error: err.message }));
-    const printNote = p.skipped ? 'not printed (direct print off)' : p.success ? 'printed' : `print failed (${p.error}) — reprint from history`;
-    const tracking = trackId ? `\n📦 **${trackId}** [Tracking](<${TRACK_URL}${encodeURIComponent(trackId)}>)` : '';
-    const address = base.recipientAddress ? `\n\`\`\`\n${base.recipientAddress}\n\`\`\`` : '';
-    await tell(orderId, `✅ CM ${orderId}: ${what}${balance}, ${printNote}${tracking}${address}`, !p.success && !p.skipped);
-  }
-
-  /**
-   * Resolves orders whose purchase outcome is unclear by looking up their shopOrderId at DHL.
-   * Found → stored + printed. 404 → not bought: one retry with the same shopOrderId (DHL refuses a second checkout).
-   */
-  async function recoverPending() {
-    const ctx = { storage, dhlClient, credentials: getCredentials() };
-    for (const [orderId, o] of Object.entries(state.orders)) {
-      if (stopping) return;
-      if (!RECOVER.has(o.status) || !o.productCode || Date.now() - Date.parse(o.at) < RECOVER_AFTER_MS) continue;
-      const say = (line, alert) => tell(orderId, line, alert);
-      const keep = { ...o };
-      delete keep.status;
-      delete keep.at;
-
-      if (!o.shopOrderId) {
-        // No checkout sent
-        if (o.attempts < 1) {
-          await record(orderId, 'retry', { ...keep, attempts: o.attempts + 1 });
-          await say(`🔁 CM ${orderId}: nothing was sent to DHL, buying on the next poll.`);
-        } else {
-          await record(orderId, 'failed', { ...keep, error: 'stopped before checkout twice' });
-          await say(`🛑 CM ${orderId}: stopped before checkout twice, nothing bought. Buy it manually.`, true);
-        }
-        continue;
-      }
-      const r = await recoverLabel(ctx, { shopOrderId: o.shopOrderId, recipientAddress: o.recipientAddress, productCode: o.productCode, productName: o.productName, meta: { cmOrderId: orderId } })
-        .catch(err => ({ success: false, error: err.message }));
-
-      if (r.success) {
-        await finishBought(orderId, keep, r, `${o.productName} (recovered, order ${o.shopOrderId})`);
-      } else if (r.notFound && o.status !== 'bought-unstored') {
-        if (o.attempts < 1) {
-          await record(orderId, 'retry', { ...keep, attempts: o.attempts + 1 });
-          await say(`🔁 CM ${orderId}: not bought at DHL (order ${o.shopOrderId}), retrying on the next poll.`);
-        } else {
-          await record(orderId, 'failed', { ...keep, error: 'not bought after retry' });
-          await say(`🛑 CM ${orderId}: not bought at DHL after a retry (order ${o.shopOrderId}). Buy it manually.\n\`\`\`\n${o.recipientAddress}\n\`\`\``, true);
-        }
-      } else if (!o.recoveryNotified) {
-        o.recoveryNotified = true;
-        await saveState();
-        await say(`⚠️ CM ${orderId}: lookup of order ${o.shopOrderId} failed — ${[r.error, r.details].filter(Boolean).join(' — ')}. Retrying each poll.`, true);
-      }
-    }
-  }
-
-  /** Unexpected per-order error: recorded so one broken order can't block every later one, never retried. */
-  async function orderFailed(orderId, buyer, err) {
-    logger.error(`[CM] Order ${orderId} failed:`, err);
-    const prev = state.orders[orderId];
-    if (!prev || ['processing', 'received', 'retry'].includes(prev.status)) {
-      // Purchase fields kept: an error mid-purchase may have been paid (cap, lookup by shopOrderId)
-      const { status: _s, at: _a, ...keep } = prev || {};
-      await record(orderId, 'error', { ...keep, error: err.message });
-    }
-    // A Paket order created before the error is still payable: point there instead of a manual buy
-    const po = await paket?.getOrder(orderId).catch(() => null);
-    if (po?.status === 'awaiting-pay') {
-      const { status: _s, at: _a, ...rest } = state.orders[orderId] || {};
-      await record(orderId, 'paket', { ...rest, error: err.message }).catch(e => logger.error('[CM] Record failed:', e.message));
-      await tell(orderId, `⚠️ CM ${orderId}: error after the Paket order was created — ${err.message}. Don't buy manually; pay: ${po.payMd}`, true);
-    } else {
-      await tell(orderId, `🛑 CM ${orderId}: error — ${err.message}. Do it manually, no retry.`, true);
-    }
   }
 
   /** received / retry orders → processed from their stored mail data. intake sends them only inside its print window. */
   async function processWaiting(tables) {
-    for (const [orderId, o] of Object.entries(state.orders)) {
+    for (const [orderId, o] of Object.entries(store.orders)) {
       if (stopping) return;
       if (!WAITING.has(o.status)) continue;
       logger.info(`[CM] Processing order ${orderId}`);
@@ -369,30 +79,6 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       } catch (err) {
         await orderFailed(orderId, o.buyer, err);
       }
-    }
-  }
-
-  /** Paid DHL Paket carts arrive by mail: payment is manual, so handled in dry run too. */
-  async function pollDhlMails() {
-    const client = createImap({
-      host: cfg.host,
-      port: cfg.port,
-      secure: cfg.port === 993,
-      auth: { user: cfg.user, pass: cfg.pass },
-      logger: false
-    });
-    client.on('error', err => logger.warn('[Paket] IMAP error:', err.message));
-    try {
-      await client.connect();
-      await paket.pollMails(client, cfg.folders, cfg.archiveFolder);
-      await client.logout();
-      if (mailFailing) await notify('✅ DHL mail polling recovered.');
-      mailFailing = false;
-    } catch (err) {
-      logger.error('[Paket] Mail poll failed:', err.message);
-      if (!mailFailing) await notify(`⚠️ DHL mail polling failing: ${err.message}`);
-      mailFailing = true;
-      client.close();
     }
   }
 
@@ -408,9 +94,10 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       if (!failing) await notify(`⚠️ CM intake failing: ${err.message}`);
       failing = true;
     }
-    if (mail && mailOn && paket && !stopping) await pollDhlMails();
+    if (mail && !stopping) await pollDhlMails?.();
   }
 
+  const eur = cents => (cents / 100).toFixed(2);
   let lastSummary;
   let refusedFor;
   /** Re-reads settings; a change after startup is posted to Discord (arming, caps and top-up move money). */
@@ -471,18 +158,18 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     if (typeof orderId !== 'string' || !/^\d+$/.test(orderId)) return { code: 400, error: 'orderId = digits' };
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) return { code: 400, error: 'parsed mail required' };
     await ready;
-    if (!state || stopping) return { code: 503, error: 'CM intake not running' };
+    if (!store.state || stopping) return { code: 503, error: 'CM intake not running' };
     const r = await exclusive(async () => {
-      const known = state.orders[orderId];
+      const known = store.orders[orderId];
       if (known && manual) return { code: 409, error: `already handled (${known.status})` };
       if (known && !WAITING.has(known.status)) return { code: 200, status: known.status };
       if (known) return { code: 202, status: known.status };
       if (manual) {
         await refreshSettings();
-        const check = decide({ subjectOrderId: orderId, ...parsed }, { ...decideTables(await loadTables()), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+        const check = decide({ subjectOrderId: orderId, ...parsed }, { ...decideTables(await loadTables()), boughtToday: store.boughtToday(), dailyCap: cfg.dailyCap });
         if (!check.ok) return { code: 400, error: check.reason };
       }
-      await record(orderId, 'received', { buyer: typeof buyer === 'string' ? buyer : '', mail: parsed, soldPosted: Boolean(soldPosted), manual: Boolean(manual), receivedAt: new Date().toISOString() });
+      await store.record(orderId, 'received', { buyer: typeof buyer === 'string' ? buyer : '', mail: parsed, soldPosted: Boolean(soldPosted), manual: Boolean(manual), receivedAt: new Date().toISOString() });
       logger.info(`[CM] Received order ${orderId}${manual ? ' (manual)' : ''}`);
       return { code: 202, status: 'received' };
     });
@@ -499,16 +186,16 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
       || addressLines.some(l => typeof l !== 'string' || l.length > 100)) return { code: 400, error: 'addressLines = 2–8 lines' };
     const lines = addressLines.map(l => l.trim()).filter(Boolean);
     await ready;
-    if (!state || stopping) return { code: 503, error: 'CM intake not running' };
+    if (!store.state || stopping) return { code: 503, error: 'CM intake not running' };
     const r = await exclusive(async () => {
-      const known = state.orders[orderId];
+      const known = store.orders[orderId];
       if (!known) return { code: 404, error: 'unknown order' };
       if (known.status !== 'skipped' || !known.mail) return { code: 409, error: `not fixable (${known.status})` };
       await refreshSettings();
       const mail = { ...known.mail, addressLines: lines };
-      const check = decide({ subjectOrderId: orderId, ...mail }, { ...decideTables(await loadTables(), known.receivedAt), boughtToday: boughtToday(), dailyCap: cfg.dailyCap });
+      const check = decide({ subjectOrderId: orderId, ...mail }, { ...decideTables(await loadTables(), known.receivedAt), boughtToday: store.boughtToday(), dailyCap: cfg.dailyCap });
       if (!check.ok) return { code: 400, error: check.reason };
-      await record(orderId, 'received', { mail, manual: true });
+      await store.record(orderId, 'received', { mail, manual: true });
       logger.info(`[CM] Address fixed for order ${orderId}`);
       pushAddress(orderId, lines);
       return { code: 202, status: 'received' };
@@ -517,24 +204,22 @@ export function startCmIntake({ storage, dhlClient, getCredentials, topups, sett
     return r;
   }
 
-  const ready = loadState()
+  const ready = store.load()
     .then(() => {
-      logger.info(`[CM] Intake on (orders from intake), pass every ${cfg.pollMs / 1000}s${mailOn ? `, DHL mails in ${cfg.folders.join(' + ')}` : ''}`);
+      logger.info(`[CM] Intake on (orders from intake), pass every ${pollMs / 1000}s${pollDhlMails ? ', DHL paid mails' : ''}`);
       poll();
-      timer = setInterval(poll, cfg.pollMs);
+      timer = setInterval(poll, pollMs);
     })
     .catch(err => {
-      state = undefined;
       logger.error('[CM] Intake start failed:', err.message);
     });
 
   /** Order state for order-labels.js, serialized with purchase passes; fn({ orders, tell, save }). */
   async function editOrders(fn) {
     await ready;
-    if (!state || stopping) throw new Error('CM intake not running');
-    return exclusive(() => fn({ orders: state.orders, tell, save: saveState }));
+    if (!store.state || stopping) throw new Error('CM intake not running');
+    return exclusive(() => fn({ orders: store.orders, tell: store.tell, save: store.save }));
   }
 
-  // pollNow: tests
   return { ship, fixAddress, editOrders, pollNow: () => poll() };
 }

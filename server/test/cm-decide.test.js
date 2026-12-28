@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { decide, topHeader, itemBlock } from '../lib/cm-email.js';
+import { decide, itemBlock } from '../lib/cm-decide.js';
+import { topHeader } from '../lib/dhl-mail.js';
 import { prepareReceiver, sanitizeText, invalidChars } from '../lib/address-rules.js';
 
 // What intake sends in POST /api/ship: its parseBody of the ship mail

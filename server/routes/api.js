@@ -171,10 +171,9 @@ export function createApiRouter() {
 
   /**
    * GET /settings - effective settings, env/code defaults, and the stored overrides
-   * PATCH /settings - { section: { key: value | null } }; null = back to env
+   * PATCH /settings - { section: { key: value | null } }; null = back to the default
    */
-  const intakeEnabled = Boolean(process.env.MAIL_SERVER && process.env.MAIL_USERNAME && process.env.MAIL_PASSWORD);
-  const settingsBody = () => ({ settings: settings.get(), defaults: settings.defaults(), stored: settings.stored(), intakeEnabled });
+  const settingsBody = () => ({ settings: settings.get(), defaults: settings.defaults(), stored: settings.stored() });
   router.get('/settings', (req, res) => res.json(settingsBody()));
   router.patch('/settings', async (req, res) => {
     try {
@@ -193,7 +192,7 @@ export function createApiRouter() {
     // Schedule daily cleanup
     setInterval(() => storage.cleanupOldLabels(RETENTION_DAYS), 24 * 60 * 60 * 1000);
     tracker?.start();
-    cmIntake = startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath: PDF_STORAGE_PATH, paket });
+    cmIntake = startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath: PDF_STORAGE_PATH, paket, print });
   });
 
   return router;

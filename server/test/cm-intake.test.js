@@ -5,16 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 
-// cm-intake → print-label → pdfjs needs canvas, which doesn't build on the Alpine host
-const canvas = await import('canvas').then(() => true, () => false);
-const NO_CANVAS = !canvas && 'needs canvas: docker build -t postpal-test . && docker run --rm postpal-test npm test';
 const publicDir = ['../../public', '../public'].map(p => new URL(p, import.meta.url).pathname).find(p => fs.existsSync(path.join(p, 'products.json')));
 
 // What intake sends: its parse of the mail
 const parsedMail = name => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
 const ADDRESS = ['Łukasz Wiśniński', 'Długa 7B', '42-300 Myszków', 'Polen'];
 
-test('ship: manual checked first, received → processed, duplicates; print window queues; no sale sent', { skip: NO_CANVAS }, async () => {
+test('ship: manual checked first, received → processed, duplicates; print window queues; no sale sent', async () => {
   const { startCmIntake, stopCmIntake } = await import('../lib/cm-intake.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-intake-'));
   for (const k of ['MAIL_SERVER', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'DISCORD_WEBHOOK_URL']) delete process.env[k];
@@ -62,7 +59,7 @@ test('ship: manual checked first, received → processed, duplicates; print wind
   }
 });
 
-test('fixAddress: skipped order → edited address checked, then processed with its CM id', { skip: NO_CANVAS }, async () => {
+test('fixAddress: skipped order → edited address checked, then processed with its CM id', async () => {
   const { startCmIntake, stopCmIntake } = await import('../lib/cm-intake.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-intake-'));
   for (const k of ['MAIL_SERVER', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'DISCORD_WEBHOOK_URL', 'SALES_URL']) delete process.env[k];
@@ -94,6 +91,29 @@ test('fixAddress: skipped order → edited address checked, then processed with 
     assert.deepEqual(fixed.mail.addressLines, mail.addressLines);
     assert.equal(fixed.mail.orderId, id);
     assert.equal((await intake.fixAddress({ orderId: id, addressLines: mail.addressLines })).code, 409);
+  } finally {
+    await stopCmIntake();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('order with the other price period\'s fee is bought, not refused', async () => {
+  const { startCmIntake, stopCmIntake } = await import('../lib/cm-intake.js');
+  const { loadTables } = await import('../lib/postage.js');
+  process.env.STATIC_PATH = publicDir;
+  const tables = await loadTables();
+  const fee = Object.keys(tables.next?.costTable.paket.DEU ?? {}).find(f => !tables.costTable.paket.DEU[f]);
+  if (!fee) return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-intake-'));
+  const settings = { get: () => ({ intake: { dryRun: true, maxLabelsPerDay: 30, autoTopupEur: 0, autoTopupDailyMaxEur: 0 }, senderAddress: {}, printerConfig: {} }) };
+  const intake = startCmIntake({ settings, storagePath: dir, getCredentials: () => ({}), paket: { quote: async () => null } });
+  try {
+    const mail = parsedMail('cm-de');
+    for (const [id, costEur] of [['1300000008', fee], ['1300000009', Object.keys(tables.costTable.paket.DEU)[0]]]) {
+      assert.equal((await intake.ship({ orderId: id, buyer: 'b', parsed: { ...mail, orderId: id, costEur, addressLines: ['A B', 'Teststr. 1', '10115 Berlin', 'Deutschland'] } })).code, 202);
+      await intake.pollNow();
+      assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'cm-orders.json'), 'utf8')).orders[id].status, 'dry-run', costEur);
+    }
   } finally {
     await stopCmIntake();
     fs.rmSync(dir, { recursive: true, force: true });

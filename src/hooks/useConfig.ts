@@ -9,7 +9,6 @@ interface SettingsResponse {
   settings: AppConfig;
   defaults: AppConfig;
   stored: Patch;
-  intakeEnabled: boolean;
 }
 
 const send = async (patch: Patch, keepalive = false): Promise<SettingsResponse> =>
@@ -96,7 +95,6 @@ export function useConfig() {
     config,
     defaults: data?.defaults ?? null,
     storedIntake: (data?.stored.intake ?? {}) as Partial<IntakeSettings>,
-    intakeEnabled: data?.intakeEnabled ?? false,
     isLoaded: data !== null,
     isConfigured,
     credentialsConfigured: serverCredentialsConfigured,

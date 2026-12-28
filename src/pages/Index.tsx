@@ -33,8 +33,7 @@ const Index = () => {
     updateHiddenProducts,
     updateIntake,
     defaults,
-    storedIntake,
-    intakeEnabled
+    storedIntake
   } = useConfig();
   const {
     products,
@@ -225,7 +224,7 @@ const Index = () => {
           </TabsContent>
 
           <TabsContent value="settings">
-            <SettingsPanel config={config} defaults={defaults} storedIntake={storedIntake} intakeEnabled={intakeEnabled} products={products} onUpdatePrinterConfig={updatePrinterConfig} onUpdateSenderAddress={updateSenderAddress} onUpdateHiddenProducts={updateHiddenProducts} onUpdateIntake={updateIntake} />
+            <SettingsPanel config={config} defaults={defaults} storedIntake={storedIntake} products={products} onUpdatePrinterConfig={updatePrinterConfig} onUpdateSenderAddress={updateSenderAddress} onUpdateHiddenProducts={updateHiddenProducts} onUpdateIntake={updateIntake} />
           </TabsContent>
         </Tabs>
       </main>

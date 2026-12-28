@@ -17,7 +17,6 @@ interface SettingsPanelProps {
   config: AppConfig;
   defaults: AppConfig;
   storedIntake: Partial<IntakeSettings>;
-  intakeEnabled: boolean;
   products: ShippingProduct[];
   onUpdatePrinterConfig: (printer: Partial<AppConfig['printerConfig']>) => void;
   onUpdateSenderAddress: (address: Partial<AppConfig['senderAddress']>) => void;
@@ -102,7 +101,6 @@ export function SettingsPanel({
   config,
   defaults,
   storedIntake,
-  intakeEnabled,
   products,
   onUpdatePrinterConfig,
   onUpdateSenderAddress,
@@ -242,9 +240,6 @@ export function SettingsPanel({
 
         {/* ----- EMAIL INTAKE TAB ----- */}
         <TabsContent value="intake" className="space-y-3 mt-0">
-          {!intakeEnabled && (
-            <p className="text-xs text-amber-500">{t('settings.intakeOff')}</p>
-          )}
           <div className={`rounded-md border p-3 ${intake.dryRun ? 'border-border' : 'border-destructive'}`}>
             <label className="flex items-center gap-2 cursor-pointer">
               <Checkbox checked={!intake.dryRun} onCheckedChange={checked => setLive(checked === true)} />

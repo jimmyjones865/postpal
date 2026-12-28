@@ -5,14 +5,13 @@ import fs from 'fs/promises';
 import path from 'path';
 import { logger } from './logger.js';
 import { writeJson } from './json-file.js';
-import { topHeader, dkimPasses } from './cm-email.js';
 import { EU_ISO3 } from './country-codes.js';
 import { catalogPrice } from './dhl-private-api.js';
 import { berlinDay } from './config.js';
 import { letterSender } from './purchase.js';
-import { archiveMails } from './mail-archive.js';
-import { pushPostage, paketPostageEur } from './sales.js';
-import { pushEvents } from './events.js';
+import { archiveMails, topHeader, dkimPasses } from './dhl-mail.js';
+import { paketPostageEur } from './sales.js';
+import { printAndDescribe, reportShipped } from './label-outcome.js';
 import { splitStreet, pakExtraLines, pakLocker } from './address-rules.js';
 
 export { splitStreet };
@@ -348,10 +347,9 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
           await save();
           stored.push({ label, item, id, o });
           if (o.cmOrderId) {
-            pushEvents([{ orderKey: `cm:${o.cmOrderId}`, kind: 'shipped', at: label.createdAt, detail: item.shipmentNumber }]);
-            const postage = paketPostageEur(item.price, item.productId, settings.get().intake.paketCouponEur);
-            if (postage == null) logger.warn('[Paket] Price 0 on', item.productId, 'for', o.cmOrderId, '— no coupon rule, postage not sent');
-            else pushPostage(o.cmOrderId, postage, o.productName);
+            const postageEur = paketPostageEur(item.price, item.productId, settings.get().intake.paketCouponEur);
+            if (postageEur == null) logger.warn('[Paket] Price 0 on', item.productId, 'for', o.cmOrderId, '— no coupon rule, postage not sent');
+            reportShipped(o.cmOrderId, { label, trackId: item.shipmentNumber, postageEur, productName: o.productName });
           }
         } catch (err) {
           failed.push({ id, error: err.message });
@@ -359,15 +357,13 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
       }
 
       for (const { label, item, id, o } of stored) {
-        const p = await print(label.id).catch(err => ({ success: false, error: err.message }));
-        const printNote = p.skipped ? 'not printed (direct print off)' : p.success ? 'printed' : `print failed (${p.error}) — reprint from history`;
         const warn = hadLabels.has(id) ? '\n⚠️ Another paid cart for this order — cancel one in DHL\'s checkout ("Versandmarke stornieren") if it was a double payment.' : '';
-        const address = o.recipientAddress ? `\n\`\`\`\n${o.recipientAddress}\n\`\`\`` : '';
         const price = item.price ? ` ${item.price.toFixed(2)} €` : '';
-        const line = `✅ Paket ${id}: ${o.productName}${price}, ${printNote}\n📦 **${item.shipmentNumber}** [Tracking](<${TRACK_URL}${encodeURIComponent(item.shipmentNumber)}>)${address}${warn}`;
+        const { text, printFailed } = await printAndDescribe(print, { label, head: `Paket ${id}: ${o.productName}${price}`, trackId: item.shipmentNumber, trackUrl: TRACK_URL, recipientAddress: o.recipientAddress });
+        const line = text + warn;
         if (o.cmOrderId) {
           // CM order: a note for intake's order message (GET /api/ship), like cm-intake's
-          o.notes = [...(o.notes || []), { at: new Date().toISOString(), text: line, alert: Boolean(warn) || (!p.success && !p.skipped) }].slice(-10);
+          o.notes = [...(o.notes || []), { at: new Date().toISOString(), text: line, alert: Boolean(warn) || printFailed }].slice(-10);
           await save();
         } else {
           await notify(`${o.buyer ?? id}\n${line}`);
