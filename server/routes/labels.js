@@ -7,12 +7,12 @@ import { parseOrderIds } from '../lib/order-labels.js';
 import { orderIdsOf } from '../lib/events.js';
 
 /** Labels: list, PDF, print, delete, refund, order links, purchase. print(id), crop(label): lib/print-label.js. */
-export function createLabelsRouter({ storage, dhlClient, getCredentials, settings, print, crop, orderLabels }) {
+export function createLabelsRouter({ storage, dhlClient, getCredentials, settings, print, crop, orderLabels, tables = loadTables }) {
   const router = express.Router();
 
   /** Today's product → { productCode, productName, priceInCents } | null. */
   async function productNow(code) {
-    const p = tablesOn(await loadTables(), berlinDay()).products.find(p => p.code === code);
+    const p = tablesOn(await tables(), berlinDay()).products.find(p => p.code === code);
     return p ? { productCode: p.code, productName: p.name, priceInCents: Math.round(p.cost * 100) } : null;
   }
 

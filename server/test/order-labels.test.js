@@ -8,6 +8,7 @@ import express from 'express';
 import { createOrderLabels, parseOrderIds } from '../lib/order-labels.js';
 import { initSales, flushSales } from '../lib/sales.js';
 import { initEvents, flushEvents } from '../lib/events.js';
+import { createLabelsRouter } from '../routes/labels.js';
 import { listShipments } from '../routes/tracked.js';
 
 const TABLES = {
@@ -141,9 +142,7 @@ test('check: other buyer, open purchase, Paket, unknown order refused', async ()
   } finally { await s.close(); }
 });
 
-const canvas = await import('canvas').then(() => true, () => false);
-test('upgrade over HTTP: bought first, then old refunded; failed buy refunds nothing; failed refund reported and both paid', { skip: !canvas && 'needs canvas (image)' }, async () => {
-  const { createLabelsRouter } = await import('../routes/labels.js');
+test('upgrade over HTTP: bought first, then old refunded; failed buy refunds nothing; failed refund reported and both paid', async () => {
   const labels = [label('A', '1002', 17, { cmOrderId: '100001' })];
   const s = await setup(labels, { 100001: { status: 'bought', labelId: 'A' } });
   const calls = [];
@@ -153,15 +152,17 @@ test('upgrade over HTTP: bought first, then old refunded; failed buy refunds not
     purchaseLabel: async () => { calls.push('buy'); return buyOk ? { success: true, pdfUrl: 'https://internetmarke.deutschepost.de/x.pdf', voucherId: 'VN', newBalance: 1 } : { success: false, status: 400, error: 'no' }; },
     refundVoucher: async (_t, l) => { calls.push(`refund ${l.id}`); return refundOk ? { success: true, shopRetoureId: '1', retoureTransactionId: '2' } : { success: false, status: 400, details: 'nope' }; },
   };
-  const server = http.createServer(express().use(express.json()).use('/labels', createLabelsRouter(s.storage, dhl, () => ({}), null, s.ol)));
+  const settings = { get: () => ({ senderAddress: { name: 'S', street: 'Weg 2', postalCode: '10115', city: 'Berlin', country: 'DE' }, printerConfig: {} }) };
+  const server = http.createServer(express().use(express.json()).use('/labels', createLabelsRouter({ storage: s.storage, dhlClient: dhl, getCredentials: () => ({}), settings, orderLabels: s.ol, tables: async () => TABLES })));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const real = globalThis.fetch;
   mock.method(globalThis, 'fetch', (u, o) => String(u).includes('deutschepost') ? Promise.resolve(new Response('%PDF')) : real(u, o));
-  const body = { sender: {}, receiver: { name: 'Ada Muster', addressLine1: 'Weg 1', postalCode: '10115', city: 'Berlin', country: 'DEU' }, productCode: '1012', productName: 'Kompakt ESE', priceInCents: 345, recipientAddress: ADDR, orderIds: ['100001'], replaceLabelId: 'A' };
+  const body = { receiver: { name: 'Ada Muster', addressLine1: 'Weg 1', postalCode: '10115', city: 'Berlin', country: 'DEU' }, productCode: '1012', recipientAddress: ADDR, orderIds: ['100001'], replaceLabelId: 'A' };
   const buy = b => real(`http://127.0.0.1:${server.address().port}/labels/purchase`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(async r => [r.status, await r.json()]);
   try {
     assert.equal((await buy({ ...body, orderIds: ['100009'] }))[0], 400);
-    assert.deepEqual(calls, [], 'wrong order: nothing bought');
+    assert.equal((await buy({ ...body, productCode: '999' }))[0], 400);
+    assert.deepEqual(calls, [], 'wrong order, unknown product: nothing bought');
     assert.equal((await buy(body))[0], 400);
     assert.deepEqual(calls, ['buy']);
     assert.equal(labels.length, 1);
