@@ -1,5 +1,4 @@
 import { PrinterConfig } from '@/types/shipping';
-import { ParsedAddress } from '@/lib/address';
 
 const API_BASE = '/api';
 
@@ -186,10 +185,6 @@ export async function downloadLabel(labelId: string, config: PrinterConfig): Pro
   a.download = `label-${labelId}.pdf`;
   a.click();
   URL.revokeObjectURL(url);
-}
-
-export async function parseAddress(address: string): Promise<ParsedAddress> {
-  return json(await post('/parse-address', { address }));
 }
 
 /** Portokasse balance in cents (forces a token refresh server-side). */

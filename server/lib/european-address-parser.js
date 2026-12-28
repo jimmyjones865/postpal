@@ -1,14 +1,6 @@
-/**
- * European Address Parser v2.0
- * A lightweight but comprehensive regex-based parser for European address formats.
- * 
- * Features:
- * - Complete postal code patterns for all 27 EU countries + EEA + common destinations
- * - Country inference from postal code format
- * - Street suffix detection for 12+ languages
- * - Confidence scoring (0-100)
- * - Multi-line format handling
- */
+// Free-text European address → fields. Heuristic: country line, postcode + city line, name first, street by number / suffix.
+// Plain ESM without Node imports: the frontend bundles it.
+import { getCountryCode, countryName } from './country-codes.js';
 
 // ============================================================
 // POSTAL CODE PATTERNS BY COUNTRY
@@ -168,128 +160,13 @@ const ADDITIONAL_LINE_PREFIXES = [
 ];
 
 // ============================================================
-// COUNTRY NAME MAPPING (name -> German display name)
-// ============================================================
-
-const COUNTRY_NAME_MAP = {
-  // Albania
-  'albania': 'Albanien', 'albanien': 'Albanien', 'shqipëria': 'Albanien', 'shqiperia': 'Albanien',
-  // Andorra
-  'andorra': 'Andorra',
-  // Austria
-  'austria': 'Österreich', 'österreich': 'Österreich', 'oesterreich': 'Österreich', 'at': 'Österreich', 'aut': 'Österreich',
-  // Belgium
-  'belgium': 'Belgien', 'belgien': 'Belgien', 'belgië': 'Belgien', 'belgie': 'Belgien', 'belgique': 'Belgien', 'be': 'Belgien', 'bel': 'Belgien',
-  // Bosnia
-  'bosnia and herzegovina': 'Bosnien und Herzegowina', 'bosna i hercegovina': 'Bosnien und Herzegowina', 'bosnien und herzegowina': 'Bosnien und Herzegowina', 'bosnien': 'Bosnien und Herzegowina',
-  // Bulgaria
-  'bulgaria': 'Bulgarien', 'bulgarien': 'Bulgarien', 'българия': 'Bulgarien',
-  // Belarus
-  'belarus': 'Weißrussland', 'weißrussland': 'Weißrussland', 'weissrussland': 'Weißrussland', 'беларусь': 'Weißrussland',
-  // Croatia
-  'croatia': 'Kroatien', 'kroatien': 'Kroatien', 'hrvatska': 'Kroatien', 'hr': 'Kroatien', 'hrv': 'Kroatien',
-  // Cyprus
-  'cyprus': 'Zypern', 'zypern': 'Zypern', 'κύπρος': 'Zypern', 'kypros': 'Zypern', 'kibris': 'Zypern', 'cy': 'Zypern', 'cyp': 'Zypern',
-  // Czechia
-  'czechia': 'Tschechien', 'czech republic': 'Tschechien', 'tschechien': 'Tschechien', 'česko': 'Tschechien', 'cesko': 'Tschechien', 'česká republika': 'Tschechien', 'cz': 'Tschechien', 'cze': 'Tschechien',
-  // Denmark
-  'denmark': 'Dänemark', 'dänemark': 'Dänemark', 'daenemark': 'Dänemark', 'danmark': 'Dänemark', 'dk': 'Dänemark', 'dnk': 'Dänemark',
-  // Estonia
-  'estonia': 'Estland', 'estland': 'Estland', 'eesti': 'Estland', 'ee': 'Estland', 'est': 'Estland',
-  // Finland
-  'finland': 'Finnland', 'finnland': 'Finnland', 'suomi': 'Finnland', 'fi': 'Finnland', 'fin': 'Finnland',
-  // France
-  'france': 'Frankreich', 'frankreich': 'Frankreich', 'fr': 'Frankreich', 'fra': 'Frankreich',
-  // Germany
-  'germany': 'Deutschland', 'deutschland': 'Deutschland', 'de': 'Deutschland', 'deu': 'Deutschland', 'alemania': 'Deutschland', 'allemagne': 'Deutschland', 'germania': 'Deutschland',
-  // Greece
-  'greece': 'Griechenland', 'griechenland': 'Griechenland', 'ελλάδα': 'Griechenland', 'ellada': 'Griechenland', 'hellas': 'Griechenland', 'gr': 'Griechenland', 'grc': 'Griechenland',
-  // Hungary
-  'hungary': 'Ungarn', 'ungarn': 'Ungarn', 'magyarország': 'Ungarn', 'magyarorszag': 'Ungarn', 'hu': 'Ungarn', 'hun': 'Ungarn',
-  // Iceland
-  'iceland': 'Island', 'island': 'Island', 'ísland': 'Island', 'is': 'Island', 'isl': 'Island',
-  // Ireland
-  'ireland': 'Irland', 'irland': 'Irland', 'éire': 'Irland', 'eire': 'Irland', 'ie': 'Irland', 'irl': 'Irland',
-  // Italy
-  'italy': 'Italien', 'italien': 'Italien', 'italia': 'Italien', 'it': 'Italien', 'ita': 'Italien',
-  // Latvia
-  'latvia': 'Lettland', 'lettland': 'Lettland', 'latvija': 'Lettland', 'lv': 'Lettland', 'lva': 'Lettland',
-  // Liechtenstein
-  'liechtenstein': 'Liechtenstein', 'li': 'Liechtenstein', 'lie': 'Liechtenstein',
-  // Lithuania
-  'lithuania': 'Litauen', 'litauen': 'Litauen', 'lietuva': 'Litauen', 'lt': 'Litauen', 'ltu': 'Litauen',
-  // Luxembourg
-  'luxembourg': 'Luxemburg', 'luxemburg': 'Luxemburg', 'lëtzebuerg': 'Luxemburg', 'letzebuerg': 'Luxemburg', 'lu': 'Luxemburg', 'lux': 'Luxemburg',
-  // Malta
-  'malta': 'Malta', 'mt': 'Malta', 'mlt': 'Malta',
-  // Moldova
-  'moldova': 'Moldau', 'moldau': 'Moldau', 'md': 'Moldau', 'mda': 'Moldau',
-  // Monaco
-  'monaco': 'Monaco', 'mc': 'Monaco', 'mco': 'Monaco',
-  // Montenegro
-  'montenegro': 'Montenegro', 'crna gora': 'Montenegro', 'me': 'Montenegro', 'mne': 'Montenegro',
-  // Netherlands
-  'netherlands': 'Niederlande', 'niederlande': 'Niederlande', 'nederland': 'Niederlande', 'holland': 'Niederlande', 'nl': 'Niederlande', 'nld': 'Niederlande', 'the netherlands': 'Niederlande',
-  // North Macedonia
-  'north macedonia': 'Nordmazedonien', 'nordmazedonien': 'Nordmazedonien', 'macedonia': 'Nordmazedonien', 'makedonija': 'Nordmazedonien', 'mk': 'Nordmazedonien', 'mkd': 'Nordmazedonien',
-  // Norway
-  'norway': 'Norwegen', 'norwegen': 'Norwegen', 'norge': 'Norwegen', 'no': 'Norwegen', 'nor': 'Norwegen',
-  // Poland
-  'poland': 'Polen', 'polen': 'Polen', 'polska': 'Polen', 'pl': 'Polen', 'pol': 'Polen',
-  // Portugal
-  'portugal': 'Portugal', 'pt': 'Portugal', 'prt': 'Portugal',
-  // Romania
-  'romania': 'Rumänien', 'rumänien': 'Rumänien', 'rumaenien': 'Rumänien', 'românia': 'Rumänien', 'ro': 'Rumänien', 'rou': 'Rumänien',
-  // Russia
-  'russia': 'Russland', 'russland': 'Russland', 'россия': 'Russland', 'rossiya': 'Russland', 'ru': 'Russland', 'rus': 'Russland',
-  // San Marino
-  'san marino': 'San Marino', 'sm': 'San Marino', 'smr': 'San Marino',
-  // Serbia
-  'serbia': 'Serbien', 'serbien': 'Serbien', 'srbija': 'Serbien', 'rs': 'Serbien', 'srb': 'Serbien',
-  // Slovakia
-  'slovakia': 'Slowakei', 'slowakei': 'Slowakei', 'slovensko': 'Slowakei', 'sk': 'Slowakei', 'svk': 'Slowakei',
-  // Slovenia
-  'slovenia': 'Slowenien', 'slowenien': 'Slowenien', 'slovenija': 'Slowenien', 'si': 'Slowenien', 'svn': 'Slowenien',
-  // Spain
-  'spain': 'Spanien', 'spanien': 'Spanien', 'españa': 'Spanien', 'espana': 'Spanien', 'es': 'Spanien', 'esp': 'Spanien',
-  // Sweden
-  'sweden': 'Schweden', 'schweden': 'Schweden', 'sverige': 'Schweden', 'se': 'Schweden', 'swe': 'Schweden',
-  // Switzerland
-  'switzerland': 'Schweiz', 'schweiz': 'Schweiz', 'suisse': 'Schweiz', 'svizzera': 'Schweiz', 'svizra': 'Schweiz', 'ch': 'Schweiz', 'che': 'Schweiz',
-  // Turkey
-  'turkey': 'Türkei', 'türkei': 'Türkei', 'tuerkei': 'Türkei', 'türkiye': 'Türkei', 'turkiye': 'Türkei', 'tr': 'Türkei', 'tur': 'Türkei',
-  // Ukraine
-  'ukraine': 'Ukraine', 'україна': 'Ukraine', 'ukraina': 'Ukraine', 'ua': 'Ukraine', 'ukr': 'Ukraine',
-  // United Kingdom
-  'united kingdom': 'Vereinigtes Königreich', 'uk': 'Vereinigtes Königreich', 'great britain': 'Vereinigtes Königreich', 'britain': 'Vereinigtes Königreich', 'england': 'Vereinigtes Königreich', 'scotland': 'Vereinigtes Königreich', 'wales': 'Vereinigtes Königreich', 'northern ireland': 'Vereinigtes Königreich', 'gb': 'Vereinigtes Königreich', 'gbr': 'Vereinigtes Königreich', 'großbritannien': 'Vereinigtes Königreich', 'grossbritannien': 'Vereinigtes Königreich',
-  // Vatican
-  'vatican city': 'Vatikanstadt', 'vatican': 'Vatikanstadt', 'holy see': 'Vatikanstadt', 'vatikanstadt': 'Vatikanstadt', 'va': 'Vatikanstadt', 'vat': 'Vatikanstadt',
-  // Non-European common destinations
-  'usa': 'USA', 'united states': 'USA', 'united states of america': 'USA', 'vereinigte staaten': 'USA', 'amerika': 'USA', 'us': 'USA', 'america': 'USA',
-  'canada': 'Kanada', 'kanada': 'Kanada', 'ca': 'Kanada',
-  'australia': 'Australien', 'australien': 'Australien', 'au': 'Australien',
-  'new zealand': 'Neuseeland', 'neuseeland': 'Neuseeland', 'nz': 'Neuseeland', 'aotearoa': 'Neuseeland',
-  'japan': 'Japan', 'jp': 'Japan', '日本': 'Japan',
-  'china': 'China', 'cn': 'China', '中国': 'China',
-  'south korea': 'Südkorea', 'südkorea': 'Südkorea', 'suedkorea': 'Südkorea', 'korea': 'Südkorea', 'kr': 'Südkorea',
-  'india': 'Indien', 'indien': 'Indien', 'in': 'Indien',
-  'brazil': 'Brasilien', 'brasilien': 'Brasilien', 'brasil': 'Brasilien', 'br': 'Brasilien',
-  'mexico': 'Mexiko', 'mexiko': 'Mexiko', 'méxico': 'Mexiko', 'mx': 'Mexiko',
-  'south africa': 'Südafrika', 'südafrika': 'Südafrika', 'suedafrika': 'Südafrika', 'za': 'Südafrika',
-  'singapore': 'Singapur', 'singapur': 'Singapur', 'sg': 'Singapur',
-  'thailand': 'Thailand', 'th': 'Thailand',
-  'israel': 'Israel', 'il': 'Israel', 'ישראל': 'Israel',
-  'united arab emirates': 'Vereinigte Arabische Emirate', 'uae': 'Vereinigte Arabische Emirate', 'vae': 'Vereinigte Arabische Emirate', 'emirates': 'Vereinigte Arabische Emirate',
-};
-
-// ============================================================
 // MAIN PARSER FUNCTION
 // ============================================================
 
 /**
- * Parse a European address string into structured components with confidence scoring.
+ * Parse a European address string into structured components.
  * @param {string} rawAddress - The raw address string (can be multi-line)
- * @returns {Object} Parsed address with name, additionalName, street, addressLine2, zip, city, country, confidence, warnings
+ * @returns {Object} Parsed address with name, additionalName, street, addressLine2, zip, city, country, warnings
  */
 export function parseAddress(rawAddress) {
   const result = {
@@ -300,7 +177,6 @@ export function parseAddress(rawAddress) {
     zip: '',
     city: '',
     country: 'Deutschland',
-    confidence: 0,
     warnings: []
   };
 
@@ -320,20 +196,16 @@ export function parseAddress(rawAddress) {
     return result;
   }
 
-  let confidence = 0;
   let countryExplicit = false;
-  let zipPatternMatched = null;
 
   // ============ STEP 1: Detect explicit country (last line) ============
   let countryLineIndex = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
-    const detected = detectCountry(lines[i]);
-    // Only match if line is purely a country name (no mixed content)
-    if (detected && lines[i].match(/^[\p{L}\s\-]+$/u) && !looksLikeStreet(lines[i])) {
-      result.country = detected;
+    const detected = getCountryCode(lines[i]);
+    if (detected) {
+      result.country = countryName(detected);
       countryLineIndex = i;
       countryExplicit = true;
-      confidence += 20;
       break;
     }
   }
@@ -351,8 +223,6 @@ export function parseAddress(rawAddress) {
       result.zip = zipCity.zip;
       result.city = zipCity.city;
       zipCityLineIndex = i;
-      zipPatternMatched = zipCity.patternName;
-      confidence += 30;
       
       // Infer country from ZIP pattern if not explicitly provided
       if (!countryExplicit && zipCity.inferredCountry) {
@@ -373,15 +243,7 @@ export function parseAddress(rawAddress) {
     : workingLines;
 
   // ============ STEP 3: Identify name (first line) ============
-  if (remainingLines.length > 0) {
-    const firstLine = remainingLines[0];
-    // Check if first line looks like a name (2+ words, no numbers usually)
-    const wordCount = firstLine.split(/\s+/).filter(w => w.length > 1).length;
-    if (wordCount >= 2 && !/\d/.test(firstLine)) {
-      confidence += 15;
-    }
-    result.name = firstLine;
-  }
+  result.name = remainingLines[0] ?? '';
 
   // ============ STEP 4: Find street line ============
   // "Apt 4" also ends in a number: such a line is the street only when no other line can be
@@ -389,7 +251,6 @@ export function parseAddress(rawAddress) {
   let streetLineIndex = streetLines.find(i => !isAdditionalLine(remainingLines[i])) ?? streetLines[0] ?? -1;
   if (streetLineIndex !== -1) {
     result.street = normalizeStreet(remainingLines[streetLineIndex]);
-    if (hasRecognizedStreetSuffix(remainingLines[streetLineIndex])) confidence += 20;
   }
 
   // If no obvious street found, use the last remaining line (before zip/city)
@@ -430,34 +291,12 @@ export function parseAddress(rawAddress) {
     }
   }
 
-  // ============ STEP 6: Bonus confidence for ZIP+City together ============
-  if (result.zip && result.city) {
-    confidence += 15;
-  }
-
-  // ============ STEP 7: Finalize confidence ============
-  result.confidence = Math.min(100, confidence);
-  
-  // Add warnings for low confidence
-  if (result.confidence < 50) {
-    if (!result.street) result.warnings.push('No street detected');
-    if (!result.name) result.warnings.push('No name detected');
-  }
-
   return result;
 }
 
 // ============================================================
 // HELPER FUNCTIONS
 // ============================================================
-
-/**
- * Detect country from a string using comprehensive country name map
- */
-function detectCountry(text) {
-  const normalized = text.trim().toLowerCase();
-  return COUNTRY_NAME_MAP[normalized] || null;
-}
 
 /**
  * Extract zip code and city from a line, with country inference

@@ -308,20 +308,35 @@ export const COUNTRY_CODES = {
   'saudi-arabien': 'SAU',
   'saudi arabien': 'SAU',
   'saudi arabia': 'SAU',
+  // Other spellings
+  'republik moldau': 'MDA',
+  'alemania': 'DEU',
+  'allemagne': 'DEU',
+  'germania': 'DEU',
+  'the netherlands': 'NLD',
+  'macedonia': 'MKD',
+  'ukraina': 'UKR',
+  'england': 'GBR',
+  'scotland': 'GBR',
+  'wales': 'GBR',
+  'northern ireland': 'GBR',
+  'vatican': 'VAT',
+  'united states of america': 'USA',
+  'america': 'USA',
+  'aotearoa': 'NZL',
+  '日本': 'JPN',
+  '中国': 'CHN',
+  'brasil': 'BRA',
+  'méxico': 'MEX',
+  'ישראל': 'ISR',
+  'united arab emirates': 'ARE',
+  'emirates': 'ARE',
 };
 
 const ISO3_CODES = new Set(Object.values(COUNTRY_CODES));
 
-/** Resolves a country name, or an already valid ISO3 code, to ISO3. */
 // DHL's catalog prices EU destinations under the region id "EU" (no member list in the API)
 export const EU_ISO3 = new Set(['AUT', 'BEL', 'BGR', 'HRV', 'CYP', 'CZE', 'DNK', 'EST', 'FIN', 'FRA', 'GRC', 'HUN', 'IRL', 'ITA', 'LVA', 'LTU', 'LUX', 'MLT', 'NLD', 'POL', 'PRT', 'ROU', 'SVK', 'SVN', 'ESP', 'SWE']);
-
-export function getCountryCode(country) {
-  const normalized = (country || '').toLowerCase().trim();
-  if (COUNTRY_CODES[normalized]) return COUNTRY_CODES[normalized];
-  const upper = normalized.toUpperCase();
-  return ISO3_CODES.has(upper) ? upper : null;
-}
 
 const ISO2 = {
   ALB: 'AL', AND: 'AD', AUT: 'AT', BEL: 'BE', BGR: 'BG', BIH: 'BA', BLR: 'BY', CHE: 'CH', CYP: 'CY', CZE: 'CZ', DEU: 'DE', DNK: 'DK',
@@ -331,6 +346,19 @@ const ISO2 = {
   MEX: 'MX', BRA: 'BR', ARG: 'AR', CHL: 'CL', AUS: 'AU', NZL: 'NZ', JPN: 'JP', CHN: 'CN', KOR: 'KR', IND: 'IN', SGP: 'SG', THA: 'TH',
   VNM: 'VN', IDN: 'ID', MYS: 'MY', PHL: 'PH', ZAF: 'ZA', EGY: 'EG', MAR: 'MA', TUN: 'TN', ISR: 'IL', ARE: 'AE', SAU: 'SA',
 };
+
+const FROM_ISO2 = Object.fromEntries(Object.entries(ISO2).map(([iso3, iso2]) => [iso2, iso3]));
+
+/** Country name (German, English, native), ISO2 or ISO3 → ISO3, null if unknown. */
+export function getCountryCode(country) {
+  const name = (country || '').toLowerCase().trim();
+  const upper = name.toUpperCase();
+  return COUNTRY_CODES[name] ?? FROM_ISO2[upper] ?? (ISO3_CODES.has(upper) ? upper : null);
+}
+
+const germanNames = new Intl.DisplayNames('de', { type: 'region' });
+/** ISO3 → German name; getCountryCode reads it back. */
+export const countryName = iso3 => germanNames.of(ISO2[iso3]);
 
 /** ISO3 → flag emoji (regional indicator pair), '' if unknown. */
 export function countryFlag(iso3) {

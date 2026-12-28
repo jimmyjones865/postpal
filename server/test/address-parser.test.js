@@ -20,3 +20,9 @@ test('apartment line is not the street unless it is the only candidate', () => {
   assert.deepEqual(pick(['A B', 'Stockholmer Str. 5', '10115 Berlin'], 'street', 'addressLine2'), ['Stockholmer Str. 5', '']);
   assert.deepEqual(pick(['A B', 'Postfach 123', '10115 Berlin'], 'street'), ['Postfach 123']);
 });
+
+test('every known country name comes back from its German display name', async () => {
+  const { COUNTRY_CODES, getCountryCode, countryName } = await import('../lib/country-codes.js');
+  for (const iso3 of new Set(Object.values(COUNTRY_CODES))) assert.equal(getCountryCode(countryName(iso3)), iso3, `${iso3} ${countryName(iso3)}`);
+  for (const [name, iso3] of [['Deutschland', 'DEU'], ['de', 'DEU'], ['UK', 'GBR'], ['nl', 'NLD'], ['The Netherlands', 'NLD'], ['Atlantis', null]]) assert.equal(getCountryCode(name), iso3);
+});

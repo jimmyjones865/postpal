@@ -15,7 +15,7 @@ import { LabelHistory } from '@/components/LabelHistory';
 import { ParsedAddressEditor } from '@/components/ParsedAddressEditor';
 import { WalletBalance } from '@/components/WalletBalance';
 import { validateAddress } from '@/lib/addressValidation';
-import { ParsedAddress, emptyAddress } from '@/lib/address';
+import { ParsedAddress, parseAddress, formatParsedAddress } from '@/lib/address';
 import { Input } from '@/components/ui/input';
 import { StoredLabel, Upgrade } from '@/services/labelService';
 import { toast } from 'sonner';
@@ -53,8 +53,10 @@ const Index = () => {
     addLabel
   } = useLabelHistory();
   const trackedCodes = useMemo(() => new Set(products.filter(p => p.tracked).map(p => p.code)), [products]);
-  const [recipientAddress, setRecipientAddress] = useState('');
-  const [parsedRecipient, setParsedRecipient] = useState<ParsedAddress>(emptyAddress());
+  // Text and fields always change together: the receiver bought for is the one shown
+  const [{ text: recipientAddress, parsed: parsedRecipient }, setRecipient] = useState({ text: '', parsed: parseAddress('') });
+  const setRecipientAddress = (text: string) => setRecipient({ text, parsed: parseAddress(text) });
+  const setParsedRecipient = (parsed: ParsedAddress) => setRecipient({ text: formatParsedAddress(parsed), parsed });
   const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [printMode, setPrintMode] = useState<PrintMode>('print');
@@ -191,7 +193,7 @@ const Index = () => {
               {/* Address lines panel - always visible */}
               <div className="bg-card border border-border rounded-lg p-4">
                 <h3 className="text-sm font-medium mb-3">{t('address.addressLines')}</h3>
-                <ParsedAddressEditor rawAddress={recipientAddress} onAddressChange={setRecipientAddress} onParsedChange={setParsedRecipient} />
+                <ParsedAddressEditor parsed={parsedRecipient} onChange={setParsedRecipient} />
               </div>
 
               {/* Result panel */}

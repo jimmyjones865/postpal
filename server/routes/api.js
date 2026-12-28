@@ -1,7 +1,6 @@
 import express from 'express';
 import { logger } from '../lib/logger.js';
 import { createSettingsStore } from '../lib/settings.js';
-import { parseAddress } from '../lib/european-address-parser.js';
 import { createLabelStorage } from '../lib/label-storage.js';
 import { createDhlClient } from '../lib/dhl-api.js';
 import { createLabelsRouter } from './labels.js';
@@ -191,27 +190,6 @@ export function createApiRouter() {
     } catch (err) {
       if (err.status !== 400) logger.error('[Settings] Save failed:', err);
       res.status(err.status || 500).json({ error: err.message });
-    }
-  });
-
-  /**
-   * POST /parse-address - Parse a raw address string
-   */
-  router.post('/parse-address', (req, res) => {
-    try {
-      const { address } = req.body;
-      if (!address || typeof address !== 'string') {
-        return res.status(400).json({ error: 'Missing address field' });
-      }
-
-      logger.debug('[ParseAddress] Input:', address);
-      const result = parseAddress(address);
-      logger.debug('[ParseAddress] Parsed:', JSON.stringify(result));
-
-      res.json(result);
-    } catch (err) {
-      logger.error('[ParseAddress] Error:', err);
-      res.status(500).json({ error: 'Failed to parse address' });
     }
   });
 

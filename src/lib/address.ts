@@ -1,4 +1,5 @@
-// Address types and formatting utilities
+// Address type, parse and format
+export { parseAddress } from '../../server/lib/european-address-parser.js';
 
 export interface ParsedAddress {
   name: string;           // First & last name
@@ -8,20 +9,7 @@ export interface ParsedAddress {
   zip: string;            // Postal code
   city: string;           // City name
   country: string;        // Country
-  confidence?: number;    // 0-100 parsing confidence score
-  warnings?: string[];    // Parsing warnings/issues
-}
-
-export function emptyAddress(): ParsedAddress {
-  return {
-    name: '',
-    additionalName: '',
-    street: '',
-    addressLine2: '',
-    zip: '',
-    city: '',
-    country: 'Deutschland',
-  };
+  warnings: string[];     // Parsing warnings/issues
 }
 
 export function formatParsedAddress(parsed: ParsedAddress): string {

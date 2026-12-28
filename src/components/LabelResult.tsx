@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Download, Printer, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ParsedAddress } from '@/lib/address';
+import { ParsedAddress, formatParsedAddress } from '@/lib/address';
 import { PrinterConfig } from '@/types/shipping';
 import { printLabel, downloadLabel } from '@/services/labelService';
 import { cn } from '@/lib/utils';
@@ -17,28 +17,6 @@ interface LabelResultProps {
   printerConfig: PrinterConfig;
 }
 
-/**
- * Formats the parsed recipient address for display.
- */
-function formatRecipientForDisplay(parsed: ParsedAddress): string {
-  const lines: string[] = [];
-  
-  if (parsed.additionalName) lines.push(parsed.additionalName);
-  if (parsed.name) lines.push(parsed.name);
-  if (parsed.street) lines.push(parsed.street);
-  if (parsed.addressLine2) lines.push(parsed.addressLine2);
-  if (parsed.zip || parsed.city) {
-    lines.push(`${parsed.zip} ${parsed.city}`.trim());
-  }
-  // Only show country if not Germany
-  const country = parsed.country;
-  if (country && country !== 'Deutschland' && country !== 'Germany' && country !== 'DE') {
-    lines.push(country);
-  }
-  
-  return lines.join('\n');
-}
-
 export function LabelResult({
   parsedRecipient,
   purchasedLabelId,
@@ -51,7 +29,7 @@ export function LabelResult({
   const [isDownloading, setIsDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const formattedAddress = formatRecipientForDisplay(parsedRecipient);
+  const formattedAddress = formatParsedAddress(parsedRecipient);
   const hasAddress = formattedAddress.trim().length > 0;
   
   // Display ID (trackId preferred, else voucherId)

@@ -1,101 +1,30 @@
-import { useEffect, useState, useRef } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { emptyAddress, ParsedAddress, formatParsedAddress } from '@/lib/address';
-import { useAddressParser } from '@/hooks/useAddressParser';
-import { AlertTriangle, Loader2 } from 'lucide-react';
-import { useDebouncedCallback } from '@/hooks/useDebounce';
+import { ParsedAddress } from '@/lib/address';
+import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from '@/hooks/useTranslation';
 
 interface ParsedAddressEditorProps {
-  rawAddress: string;
-  onAddressChange: (newRaw: string) => void;
-  onParsedChange?: (parsed: ParsedAddress) => void;
+  parsed: ParsedAddress;
+  onChange: (parsed: ParsedAddress) => void;
 }
 
-export function ParsedAddressEditor({ rawAddress, onAddressChange, onParsedChange }: ParsedAddressEditorProps) {
+export function ParsedAddressEditor({ parsed, onChange }: ParsedAddressEditorProps) {
   const { t } = useTranslation();
-  const [parsed, setParsed] = useState<ParsedAddress>(emptyAddress);
-  const lastRawRef = useRef('');
-  const { parseAddress, isLoading } = useAddressParser();
-
-  // Debounced parse function
-  const debouncedParse = useDebouncedCallback(async (address: string) => {
-    if (!address.trim()) {
-      const empty = emptyAddress();
-      setParsed(empty);
-      onParsedChange?.(empty);
-      return;
-    }
-    
-    const result = await parseAddress(address);
-    if (result) {
-      setParsed(result);
-      onParsedChange?.(result);
-    }
-  }, 500);
-
-  // Parse when rawAddress changes externally
-  useEffect(() => {
-    if (rawAddress !== lastRawRef.current) {
-      lastRawRef.current = rawAddress;
-      debouncedParse(rawAddress);
-    }
-  }, [rawAddress, debouncedParse]);
-
-  // Warning: both optional lines are filled
-  const hasBothOptionalLines = Boolean(parsed.additionalName?.trim() && parsed.addressLine2?.trim());
-
-  const handleFieldChange = (field: keyof ParsedAddress, value: string) => {
-    const updated = { ...parsed, [field]: value };
-    setParsed(updated);
-    onParsedChange?.(updated);
-    const newRaw = formatParsedAddress(updated);
-    lastRawRef.current = newRaw;
-    onAddressChange(newRaw);
-  };
-
-  // Confidence indicator color
-  const getConfidenceColor = (confidence: number) => {
-    if (confidence >= 80) return 'text-primary';
-    if (confidence >= 50) return 'text-muted-foreground';
-    return 'text-destructive';
-  };
+  const hasBothOptionalLines = Boolean(parsed.additionalName.trim() && parsed.addressLine2.trim());
+  const handleFieldChange = (field: keyof ParsedAddress, value: string) => onChange({ ...parsed, [field]: value });
 
   return (
     <div className="space-y-2">
-      {/* Loading indicator */}
-      {isLoading && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="w-3 h-3 animate-spin" />
-          <span>{t('parser.parsing')}</span>
+      {parsed.name && parsed.warnings.length > 0 && (
+        <div className="flex items-start gap-2 p-2 bg-muted border border-border rounded text-muted-foreground text-xs">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            {parsed.warnings.map(warning => <div key={warning}>{warning}</div>)}
+          </div>
         </div>
       )}
 
-      {/* Confidence + Warnings */}
-      {!isLoading && parsed.name && (
-        <div className="space-y-1">
-          {/* Confidence score */}
-          {parsed.confidence !== undefined && (
-            <div className={`flex items-center gap-2 text-xs ${getConfidenceColor(parsed.confidence)}`}>
-              <span className="font-medium">{t('validation.confidence', { percent: parsed.confidence })}</span>
-            </div>
-          )}
-          
-          {/* Warnings */}
-          {parsed.warnings && parsed.warnings.length > 0 && (
-            <div className="flex items-start gap-2 p-2 bg-muted border border-border rounded text-muted-foreground text-xs">
-              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                {parsed.warnings.map((warning, i) => (
-                  <div key={i}>{warning}</div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-      
       {/* Warning if both optional lines are filled */}
       {hasBothOptionalLines && (
         <div className="flex items-center gap-2 p-2 bg-muted border border-border rounded text-muted-foreground text-xs">
