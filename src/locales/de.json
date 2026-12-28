@@ -137,7 +137,7 @@
   "toast.topUpDone": "Portokasse aufgeladen",
   "toast.topUpFailed": "Aufladen fehlgeschlagen",
   "settings.intake": "Automatik",
-  "settings.live": "Live: Labels aus Cardmarket-Mails kaufen und drucken",
+  "settings.live": "Live: Labels für Cardmarket-Bestellungen kaufen und drucken",
   "settings.dryRunHint": "Trockenlauf: Bestellungen werden geprüft und an Discord gemeldet, nichts wird gekauft.",
   "settings.liveHint": "LIVE: jede neue Versand-Mail kauft ein Label und belastet die Portokasse. Cardmarket-Labels nicht mehr von Hand kaufen.",
   "settings.maxLabelsPerDay": "Max. Labels pro Tag",
