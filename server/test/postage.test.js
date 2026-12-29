@@ -17,7 +17,8 @@ test('history period by Berlin day', () => {
   assert.deepEqual(est(115, '2024-12-31T22:59:00Z'), { cents: 85, product: 'Standardbrief' });
   assert.equal(est(115, '2024-12-31T23:00:00Z'), null); // 2025-01-01 Berlin: 1.15 no longer a fee
   assert.deepEqual(est(140, '2024-06-01T10:00:00Z'), { cents: 110, product: 'Standardbrief Int.' });
-  assert.equal(est(260, '2024-10-01T10:00:00Z'), null);
+  assert.deepEqual(est(260, '2024-10-01T10:00:00Z'), { cents: 210, product: 'Kompaktbrief Prio' });
+  assert.equal(est(270, '2024-10-01T10:00:00Z'), null);
   assert.equal(est(115, '2021-12-01T10:00:00Z'), null);
 });
 
@@ -28,7 +29,9 @@ test('current: letters from products.json, Paket = fee − 1.00 by zone', () => 
   assert.deepEqual(est(1149, '2025-03-01T10:00:00Z', 'FRA'), { cents: 1049, product: 'DHL Päckchen M' });
   assert.deepEqual(est(1549, '2025-03-01T10:00:00Z', 'CHE'), { cents: 1449, product: 'DHL Paket 2 kg' }); // no zone: any
   assert.deepEqual(est(719, '2025-03-01T10:00:00Z', null), { cents: 619, product: 'DHL Paket 2 kg' });
-  assert.equal(est(3149, '2025-03-01T10:00:00Z'), null);
+  assert.deepEqual(est(3149, '2025-06-14T10:00:00Z', 'FRA'), { cents: 3049, product: 'DHL Paket 5 kg versichert 1.000 €' }); // fee before DHL's rise, 32.49 since
+  assert.equal(est(3149, '2025-06-14T10:00:00Z', 'DEU')?.cents ?? null, 3049); // no own zone fee: any
+  assert.equal(est(3150, '2025-03-01T10:00:00Z'), null);
 });
 
 test('bad input → null', () => {

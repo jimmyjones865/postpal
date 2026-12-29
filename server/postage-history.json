@@ -7,6 +7,7 @@
       "rates": {
         "115": [85, "Standardbrief"],
         "130": [100, "Kompaktbrief"],
+        "260": [210, "Kompaktbrief Prio"],
         "140": [110, "Standardbrief Int."],
         "1549": [1449, "DHL Paket 2 kg Int."]
       }
