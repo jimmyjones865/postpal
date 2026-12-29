@@ -26,17 +26,17 @@ export const loadTables = async () => ({
   next: await readOptional(nextPath())
 });
 
-/** Tables in force on a Berlin day: postage-next.json from its `from` day on, else cm-shipping.json + products.json. */
-export function tablesOn(tables, day) {
-  const t = tables.next && day >= tables.next.from ? tables.next : tables;
-  return { costTable: t.costTable, products: t.products };
-}
+/** Letter products + prices on a Berlin day: postage-next.json from its `from` day on, else products.json. */
+export const productsOn = (tables, day) => (tables.next && day >= tables.next.from ? tables.next : tables).products;
 
-/** For a label bought now: fee → product by the order's day, product price by today's (what Internetmarke charges). otherCostTable = the other period's fees, null without postage-next.json. */
+/** CM fee table at a moment: postage-next.json from its `feesFrom` on, else cm-shipping.json. CM switches on its own date, not Deutsche Post's. */
+const feesAt = (tables, date) => (tables.next && new Date(date) >= new Date(tables.next.feesFrom) ? tables.next : tables).costTable;
+
+/** For a label bought now: fee → product by the order's time, product price by today's (what Internetmarke charges). otherCostTable = the other period's fees, null without postage-next.json. */
 export function decideTables(tables, orderedAt, now = new Date()) {
-  const { costTable } = tablesOn(tables, berlinDay(orderedAt ?? now));
+  const costTable = feesAt(tables, orderedAt ?? now);
   const otherCostTable = !tables.next ? null : costTable === tables.costTable ? tables.next.costTable : tables.costTable;
-  return { costTable, otherCostTable, products: tablesOn(tables, berlinDay(now)).products };
+  return { costTable, otherCostTable, products: productsOn(tables, berlinDay(now)) };
 }
 
 const cents = eur => Math.round(eur * 100);
@@ -44,7 +44,7 @@ const feeKey = feeCents => (feeCents / 100).toFixed(2);
 
 /**
  * { feeCents, date (ISO, Berlin day decides the period), country (ISO3 | null) } → { cents, product } | null.
- * Before history.currentFrom: the period's own rates. From then: the day's tables (tablesOn); a Paket fee for the order's zone
+ * Before history.currentFrom: the period's own rates. From then: the fee table at `date`, letter prices of its day; a Paket fee for the order's zone
  * (DEU / EU), else any zone (no country, or one postpal can't ship Paket to).
  */
 export function estimatePostage({ feeCents, date, country }, tables) {
@@ -55,7 +55,8 @@ export function estimatePostage({ feeCents, date, country }, tables) {
     const rate = history.periods.filter(p => p.from <= day).sort((a, b) => b.from.localeCompare(a.from))[0]?.rates[feeCents];
     return rate ? { cents: rate[0], product: rate[1] } : null;
   }
-  const { costTable, products } = tablesOn(tables, day);
+  const costTable = feesAt(tables, date);
+  const products = productsOn(tables, day);
   const fee = feeKey(feeCents);
   const zones = costTable.paket || {};
   const own = zones[country] ?? (EU_ISO3.has(country) ? zones.EU : undefined);

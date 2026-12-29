@@ -5,7 +5,7 @@ import { logger } from './lib/logger.js';
 
 import { createApiRouter } from './routes/api.js';
 import { stopCmIntake } from './lib/cm-intake.js';
-import { loadTables, tablesOn } from './lib/postage.js';
+import { loadTables, productsOn } from './lib/postage.js';
 import { berlinDay } from './lib/config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +23,7 @@ app.use('/api', createApiRouter());
 // Today's letter products (postage-next.json from its day on) for the UI's manual buys
 app.get('/products.json', async (req, res) => {
   try {
-    res.set('Cache-Control', 'no-cache').json(tablesOn(await loadTables(), berlinDay()).products);
+    res.set('Cache-Control', 'no-cache').json(productsOn(await loadTables(), berlinDay()));
   } catch (err) {
     logger.error('[Postage] products.json failed:', err.message);
     res.status(500).json({ error: err.message });

@@ -1,6 +1,7 @@
 {
-  "_": "From `from` (Berlin day) on, these replace cm-shipping.json + products.json (lib/postage.js tablesOn). Once in force: move them into those files, delete this one.",
+  "_": "costTable (CM fees) replaces cm-shipping.json from `feesFrom` (a moment) on, products (Deutsche Post prices) replace products.json from `from` (Berlin day) on (lib/postage.js). Once both are in force: move them into those files, delete this one.",
   "from": "2027-01-01",
+  "feesFrom": "2026-12-29T14:00:00Z",
   "products": [
     { "code": "1", "name": "Standardbrief", "cost": 1.15, "domestic": true, "maxWeight": 20, "group": "standard" },
     { "code": "1002", "name": "Standardbrief Einschreiben Einwurf", "cost": 3.50, "domestic": true, "maxWeight": 20, "group": "standard", "tracked": true },
@@ -26,21 +27,20 @@
     "1.55": "11",
     "2.85": "21",
     "5.50": "31",
-    "3.90": "1002",
     "4.10": "1012",
     "5.20": "1022",
     "1.75": "10001",
     "6.45": "11016",
     "paket": {
       "DEU": {
-        "5.49": "PAECKS",
-        "6.19": "PAECK",
+        "6.19": "PAECKS",
+        "6.79": "PAECK",
         "7.19": "PAK02",
         "8.69": "PAK05",
         "12.49": "PAK10",
-        "14.18": "PAK02.VERSI",
-        "15.68": "PAK05.VERSI",
-        "19.48": "PAK10.VERSI"
+        "15.18": "PAK02.VERSI",
+        "16.68": "PAK05.VERSI",
+        "20.48": "PAK10.VERSI"
       },
       "EU": {
         "7.99": "PAECKXS",

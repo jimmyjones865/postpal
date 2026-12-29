@@ -1,7 +1,7 @@
 import express from 'express';
 import { logger } from '../lib/logger.js';
 import { buyLabel, letterSender, missingSender, recoverLabel } from '../lib/purchase.js';
-import { loadTables, tablesOn } from '../lib/postage.js';
+import { loadTables, productsOn } from '../lib/postage.js';
 import { berlinDay } from '../lib/config.js';
 import { parseOrderIds } from '../lib/order-labels.js';
 import { orderIdsOf } from '../lib/events.js';
@@ -12,7 +12,7 @@ export function createLabelsRouter({ storage, dhlClient, getCredentials, setting
 
   /** Today's product → { productCode, productName, priceInCents } | null. */
   async function productNow(code) {
-    const p = tablesOn(await tables(), berlinDay()).products.find(p => p.code === code);
+    const p = productsOn(await tables(), berlinDay()).find(p => p.code === code);
     return p ? { productCode: p.code, productName: p.name, priceInCents: Math.round(p.cost * 100) } : null;
   }
 

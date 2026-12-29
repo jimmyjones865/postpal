@@ -19,7 +19,7 @@ export function itemBlock(items) {
 /**
  * Checks one order against all no-buy rules.
  * Returns { ok: true, product, priceCents, receiver, recipientAddress } (letter), { ok: true, paket: { productId, insurance }, receiver, recipientAddress }
- * (DHL Paket: no cap, paid by hand) or { ok: false, reason }.
+ * (DHL Paket: no cap, paid by hand) or { ok: false, reason, feeMismatch? } (feeMismatch: the fee isn't in this table for this destination).
  */
 function decideWith({ subjectOrderId, orderId, addressLines, costEur }, { costTable, products, boughtToday, dailyCap }) {
   if (!orderId) return { ok: false, reason: 'order ID not found in body' };
@@ -31,7 +31,7 @@ function decideWith({ subjectOrderId, orderId, addressLines, costEur }, { costTa
   const letterCode = typeof costTable[costEur] === 'string' ? costTable[costEur] : undefined;
   const paketTable = costTable.paket || {};
   if (!letterCode && !Object.values(paketTable).some(t => t[costEur])) {
-    return { ok: false, reason: `unknown shipping cost ${costEur.replace('.', ',')} EUR` };
+    return { ok: false, feeMismatch: true, reason: `unknown shipping cost ${costEur.replace('.', ',')} EUR` };
   }
 
   const parsed = parseAddress(addressLines.join('\n'));
@@ -44,13 +44,13 @@ function decideWith({ subjectOrderId, orderId, addressLines, costEur }, { costTa
     const [productId, insurance] = paketCode.split('.');
     paket = { productId, insurance: insurance || null };
   } else {
-    if (!letterCode) return { ok: false, reason: `shipping cost ${costEur.replace('.', ',')} EUR has no Paket product for ${country}` };
+    if (!letterCode) return { ok: false, feeMismatch: true, reason: `shipping cost ${costEur.replace('.', ',')} EUR has no Paket product for ${country}` };
     product = products.find(p => p.code === letterCode);
     if (!product) return { ok: false, reason: `product ${letterCode} missing from products.json` };
     priceCents = Math.round(product.cost * 100);
     if (boughtToday >= dailyCap) return { ok: false, reason: `daily cap of ${dailyCap} labels reached` };
     if (product.domestic !== (country === 'DEU')) {
-      return { ok: false, reason: `${product.name} does not fit destination ${country}` };
+      return { ok: false, feeMismatch: true, reason: `${product.name} does not fit destination ${country}` };
     }
   }
 
@@ -81,12 +81,13 @@ function decideWith({ subjectOrderId, orderId, addressLines, costEur }, { costTa
 }
 
 /**
- * decideWith on the order day's fees, then on the other price period's: an order placed before a price switch can arrive after it,
+ * decideWith on the fees at the order's time, then on the other price period's: an order placed before a price switch can arrive after it,
  * and CM may switch its fees on another day than DHL. A fee in both tables is told apart by the destination check.
+ * Refused by both: the reason of the table that knows the fee.
  */
 export function decide(mail, { otherCostTable, ...limits }) {
   const first = decideWith(mail, limits);
   if (first.ok || !otherCostTable) return first;
   const other = decideWith(mail, { ...limits, costTable: otherCostTable });
-  return other.ok ? other : first;
+  return other.ok || (first.feeMismatch && !other.feeMismatch) ? other : first;
 }

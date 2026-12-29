@@ -4,7 +4,7 @@ import { berlinDay } from './config.js';
 import { getCountryCode } from './country-codes.js';
 import { orderIdsOf, pushEvents } from './events.js';
 import { logger } from './logger.js';
-import { loadTables, tablesOn } from './postage.js';
+import { loadTables, productsOn } from './postage.js';
 import { pushAddress, pushPostage } from './sales.js';
 import { letterTrackId, TRACK_URL } from './tracking.js';
 
@@ -33,7 +33,7 @@ export function parseOrderIds(v) {
 /** editOrders(fn({ orders, tell, save })) = cm-intake's order state, no purchase pass running meanwhile. */
 export function createOrderLabels({ storage, editOrders, tables = loadTables }) {
   const costOf = (label, t) => label.postageEur
-    ?? tablesOn(t, berlinDay(label.createdAt)).products.find(p => p.code === label.productCode)?.cost ?? null;
+    ?? productsOn(t, berlinDay(label.createdAt)).find(p => p.code === label.productCode)?.cost ?? null;
 
   /** Reason these orders can't take a label to this address, or null. Before any money moves. replaces = label of an upgrade: address may change freely. */
   async function check(ids, recipientAddress, replaces) {
@@ -87,7 +87,7 @@ export function createOrderLabels({ storage, editOrders, tables = loadTables }) 
   /** Label → these orders (replaces its earlier link). refundOld() runs before turbosales gets the postage; → { error } when DHL refused. */
   async function link(label, ids, { refundOld } = {}) {
     const t = await tables();
-    const product = tablesOn(t, berlinDay(label.createdAt)).products.find(p => p.code === label.productCode);
+    const product = productsOn(t, berlinDay(label.createdAt)).find(p => p.code === label.productCode);
     const trackId = product?.tracked ? letterTrackId(label) : null;
     const others = (await storage.getAllLabels()).filter(l => l.id !== label.id && isLetter(l));
     const before = orderIdsOf(label);
