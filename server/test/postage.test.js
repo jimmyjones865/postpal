@@ -54,6 +54,9 @@ test('next period: CM fee → carrier price as Cardmarket lists it', () => {
     [410, 360, 'Kompaktbrief Einschreiben Einwurf'], [520, 470, 'Großbrief Einschreiben Einwurf'],
     [619, 519, 'DHL Päckchen S'], [679, 579, 'DHL Päckchen M'], [719, 619, 'DHL Paket 2 kg'], [869, 769, 'DHL Paket 5 kg'], [1249, 1149, 'DHL Paket 10 kg'],
     [1518, 1418, 'DHL Paket 2 kg versichert 2.500 €'], [1668, 1568, 'DHL Paket 5 kg versichert 2.500 €'], [2048, 1948, 'DHL Paket 10 kg versichert 2.500 €'],
+    // Carl's own shipping methods: fee before and after he changes it at CM
+    [370, 350, 'Standardbrief Einschreiben Einwurf'], [350, 350, 'Standardbrief Einschreiben Einwurf'],
+    [590, 605, 'Kompaktbrief Int. Einschreiben', 'FRA'], [620, 605, 'Kompaktbrief Int. Einschreiben', 'FRA'],
     [175, 145, 'Standardbrief Int.', 'FRA'], [799, 699, 'DHL Päckchen XS', 'FRA'], [1149, 1049, 'DHL Päckchen M', 'FRA'],
     [1549, 1449, 'DHL Paket 2 kg', 'FRA'], [1849, 1749, 'DHL Paket 5 kg', 'FRA'], [2349, 2249, 'DHL Paket 10 kg', 'FRA'], [2949, 2849, 'DHL Paket 20 kg', 'FRA'],
     [3249, 3149, 'DHL Paket 5 kg versichert 1.000 €', 'FRA'], [3749, 3649, 'DHL Paket 10 kg versichert 1.000 €', 'FRA'], [4349, 4249, 'DHL Paket 20 kg versichert 1.000 €', 'FRA']
