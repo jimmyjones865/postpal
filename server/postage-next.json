@@ -1,5 +1,5 @@
 {
-  "_": "costTable (CM fees) replaces cm-shipping.json from `feesFrom` (a moment) on, products (Deutsche Post prices) replace products.json from `from` (Berlin day) on (lib/postage.js). 1002 and 11016 are Carl's own CM shipping methods: old fee (3.70, 5.90) and new one (3.50, 6.20) both listed, he switches them by hand. Once both are in force: move them into those files, delete this one.",
+  "_": "costTable (CM fees) replaces cm-shipping.json from `feesFrom` (a moment) on, products (Deutsche Post prices) replace products.json from `from` (Berlin day) on (lib/postage.js). 1002 and 11016 are Carl's own CM shipping methods: old fee (3.70, 5.90) and new one (3.90, 6.20) both listed, he switches them by hand. Once both are in force: move them into those files, delete this one.",
   "from": "2027-01-01",
   "feesFrom": "2026-12-29T14:00:00Z",
   "products": [
@@ -30,7 +30,7 @@
     "4.10": "1012",
     "5.20": "1022",
     "1.75": "10001",
-    "3.50": "1002",
+    "3.90": "1002",
     "3.70": "1002",
     "6.20": "11016",
     "5.90": "11016",
