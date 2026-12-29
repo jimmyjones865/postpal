@@ -87,6 +87,8 @@ async function getContentBoundsPerPage(pdfBuffer) {
     cMapUrl: CMAP_URL,
     cMapPacked: true,
     standardFontDataUrl: STANDARD_FONT_DATA_URL,
+    // pdfjs 3 can run code hidden in a PDF's font (CVE-2024-4367); fixed in 4.2, which this CPU can't run
+    isEvalSupported: false,
   }).promise;
 
   const results = [];

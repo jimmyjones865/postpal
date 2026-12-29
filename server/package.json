@@ -10,7 +10,7 @@
   "dependencies": {
     "canvas": "^3.0.0",
     "express": "^5.0.0",
-    "imapflow": "^2.12.1",
+    "imapflow": "^2.15.3",
     "ipp": "^2.0.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^3.11.174"
