@@ -81,11 +81,12 @@ export function ProductSelector({
   // Redesigned product card based on mockup:
   // Price prominent top-left, R indicator top-right
   // Product name below, weight in corner
-  const ProductCard = ({ product }: { product: ShippingProduct }) => {
+  const productCard = (product: ShippingProduct) => {
     const isSelected = selectedProduct === product.code;
     
     return (
       <button
+        key={product.code}
         onClick={() => onSelect(product.code)}
         onDoubleClick={() => {
           onSelect(product.code);
@@ -124,14 +125,8 @@ export function ProductSelector({
     );
   };
 
-  const ProductColumns = ({ 
-    products, 
-    type 
-  }: { 
-    products: ShippingProduct[];
-    type: 'domestic' | 'international';
-  }) => {
-    const groupedProducts = useMemo(() => groupProducts(products), [products]);
+  const productColumns = (products: ShippingProduct[], type: 'domestic' | 'international') => {
+    const groupedProducts = groupProducts(products);
     const activeGroups = Object.entries(groupedProducts).filter(([_, items]) => items.length > 0);
     
     if (activeGroups.length === 0) return null;
@@ -155,9 +150,7 @@ export function ProductSelector({
                 {GROUP_LABELS[groupKey as ProductGroup]}
               </div>
               <div className="flex flex-col gap-2">
-                {groupProducts.map((product) => (
-                  <ProductCard key={product.code} product={product} />
-                ))}
+                {groupProducts.map((product) => productCard(product))}
               </div>
             </div>
           ))}
@@ -171,8 +164,8 @@ export function ProductSelector({
       {/* Main visible products */}
       {visibleProducts.length > 0 && (
         <div className="space-y-4">
-          <ProductColumns products={visibleDomestic} type="domestic" />
-          <ProductColumns products={visibleInternational} type="international" />
+          {productColumns(visibleDomestic, 'domestic')}
+          {productColumns(visibleInternational, 'international')}
         </div>
       )}
 
@@ -186,9 +179,7 @@ export function ProductSelector({
         ) : (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {visiblePaket.map((product) => (
-                <ProductCard key={product.code} product={product} />
-              ))}
+              {visiblePaket.map((product) => productCard(product))}
             </div>
             <Input
               type="email"
@@ -218,13 +209,11 @@ export function ProductSelector({
           
           {showOther && (
             <div className="space-y-4 mt-3">
-              <ProductColumns products={hiddenDomestic} type="domestic" />
-              <ProductColumns products={hiddenInternational} type="international" />
+              {productColumns(hiddenDomestic, 'domestic')}
+              {productColumns(hiddenInternational, 'international')}
               {!paketNote && hiddenPaket.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {hiddenPaket.map((product) => (
-                    <ProductCard key={product.code} product={product} />
-                  ))}
+                  {hiddenPaket.map((product) => productCard(product))}
                 </div>
               )}
             </div>

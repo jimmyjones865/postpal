@@ -17,7 +17,7 @@ export function ParsedAddressEditor({ parsed, onChange }: ParsedAddressEditorPro
     <div className="space-y-2">
       {parsed.name && parsed.warnings.length > 0 && (
         <div className="flex items-start gap-2 p-2 bg-muted border border-border rounded text-muted-foreground text-xs">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             {parsed.warnings.map(warning => <div key={warning}>{warning}</div>)}
           </div>
@@ -27,7 +27,7 @@ export function ParsedAddressEditor({ parsed, onChange }: ParsedAddressEditorPro
       {/* Warning if both optional lines are filled */}
       {hasBothOptionalLines && (
         <div className="flex items-center gap-2 p-2 bg-muted border border-border rounded text-muted-foreground text-xs">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{t('validation.onlyFourLinesAllowed')}</span>
         </div>
       )}

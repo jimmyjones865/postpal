@@ -18,7 +18,7 @@ export function useConfig() {
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [serverCredentialsConfigured, setServerCredentialsConfigured] = useState<boolean | null>(null);
   const pending = useRef<Patch>({});
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const load = useCallback(async () => {
     try {

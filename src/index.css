@@ -1,6 +1,5 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@config "../tailwind.config.ts";
 
 /* All fonts served locally from public/fonts/ */
 @font-face {
@@ -78,6 +77,10 @@
 @layer base {
   * {
     @apply border-border;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
   }
 
   body {

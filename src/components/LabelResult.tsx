@@ -118,7 +118,7 @@ export function LabelResult({
         <span className="truncate flex-1 text-left">
           {displayId || t('label.afterPurchase')}
         </span>
-        {displayId && <Copy className="w-4 h-4 ml-2 flex-shrink-0 text-muted-foreground" />}
+        {displayId && <Copy className="w-4 h-4 ml-2 shrink-0 text-muted-foreground" />}
       </button>
     </div>
   );

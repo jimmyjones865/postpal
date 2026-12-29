@@ -233,7 +233,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                         <span className="truncate">
                           {label.trackId || label.voucherId}
                         </span>
-                        <Copy className="w-3 h-3 flex-shrink-0" />
+                        <Copy className="w-3 h-3 shrink-0" />
                       </button>
                       {(label.trackId || (label.voucherId && trackedCodes.has(label.productCode))) && (
                         <a
