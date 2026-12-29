@@ -145,25 +145,25 @@ const Index = () => {
 
       <main className="max-w-7xl mx-auto p-4 sm:p-6">
         <Tabs value={tab} onValueChange={setTab} className="w-full">
-          <TabsList className="grid w-full max-w-3xl grid-cols-5 mb-6">
-            <TabsTrigger className="text-xs sm:text-sm px-1" value="create">
-              <Mail className="hidden sm:block w-4 h-4 mr-2" />
+          <TabsList className="flex h-auto w-full max-w-3xl mb-6 sm:grid sm:h-10 sm:grid-cols-5">
+            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="create">
+              <Mail className="w-4 h-4" />
               {t('nav.createLabel')}
             </TabsTrigger>
-            <TabsTrigger className="text-xs sm:text-sm px-1" value="history">
-              <History className="hidden sm:block w-4 h-4 mr-2" />
+            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="history">
+              <History className="w-4 h-4" />
               {t('nav.history')} ({labels.length})
             </TabsTrigger>
-            <TabsTrigger className="text-xs sm:text-sm px-1" value="tracked">
-              <Truck className="hidden sm:block w-4 h-4 mr-2" />
+            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="tracked">
+              <Truck className="w-4 h-4" />
               {t('nav.tracked')}
             </TabsTrigger>
-            <TabsTrigger className="text-xs sm:text-sm px-1" value="intake">
-              <Inbox className="hidden sm:block w-4 h-4 mr-2" />
+            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="intake">
+              <Inbox className="w-4 h-4" />
               {t('nav.intake')}
             </TabsTrigger>
-            <TabsTrigger className="text-xs sm:text-sm px-1" value="settings">
-              <Settings className="hidden sm:block w-4 h-4 mr-2" />
+            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="settings">
+              <Settings className="w-4 h-4" />
               {t('nav.settings')}
             </TabsTrigger>
           </TabsList>
