@@ -17,7 +17,7 @@ import { createTracker } from '../lib/tracking.js';
 import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
 import { croppedPdf, printWithSettings } from '../lib/print-label.js';
-import { loadTables, estimatePostage, pingIfTablesChanged } from '../lib/postage.js';
+import { loadTables, estimatePostage, feeZones, pingIfTablesChanged } from '../lib/postage.js';
 import { initSales, pushReprice } from '../lib/sales.js';
 
 /**
@@ -82,6 +82,8 @@ export function createApiRouter() {
     const tables = await loadTables();
     res.json({ estimates: orders.map(o => estimatePostage(o ?? {}, tables)) });
   });
+  // intake's settings page: Cardmarket's shipping fees in force now
+  router.get('/postage/fees', async (req, res) => res.json({ zones: feeZones(await loadTables()) }));
   // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
   initEvents(PDF_STORAGE_PATH);
   initSales(PDF_STORAGE_PATH);

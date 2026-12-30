@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { estimatePostage, decideTables } from '../lib/postage.js';
+import { estimatePostage, decideTables, feeZones } from '../lib/postage.js';
 import { decide } from '../lib/cm-decide.js';
 
 const tables = {
@@ -110,4 +110,19 @@ test('around the price switch old and new fees both give their product', () => {
       }
     }
   }
+});
+
+test('fee list: CM fees and letter prices each from their own moment; every fee estimates back to its product', () => {
+  const at = (when, zone, code) => {
+    const r = feeZones(tables, new Date(when)).find(z => z.zone === zone).rows.find(x => x.code === code);
+    return [r.name, r.priceCents, r.feeCents];
+  };
+  assert.deepEqual(at('2026-12-29T13:59:00Z', 'Letter', '1'), ['Standardbrief', 95, 125]);
+  assert.deepEqual(at('2026-12-29T14:00:00Z', 'Letter', '1'), ['Standardbrief', 95, 145]);
+  assert.deepEqual(at('2027-01-01T00:00:00Z', 'Letter', '1'), ['Standardbrief', 115, 145]);
+  assert.deepEqual(at('2027-01-01T00:00:00Z', 'DEU', 'PAK02'), ['DHL Paket 2 kg', 619, 719]);
+  for (const when of ['2026-12-01T10:00:00Z', '2027-01-02T10:00:00Z'])
+    for (const { zone, rows } of feeZones(tables, new Date(when)))
+      for (const r of rows)
+        assert.deepEqual(est(r.feeCents, when, { DEU: 'DEU', EU: 'FRA' }[zone]), { cents: r.priceCents, product: r.name });
 });

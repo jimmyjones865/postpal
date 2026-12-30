@@ -69,6 +69,23 @@ export function estimatePostage({ feeCents, date, country }, tables) {
   return letter ? { cents: cents(letter.cost), product: letter.name } : null;
 }
 
+/** CM's fees at a moment, with that day's prices → [{ zone: 'Letter' | 'DEU' | 'EU', rows: [{ code, name, priceCents, feeCents }] }]. */
+export function feeZones(tables, now = new Date()) {
+  const { paket = {}, ...letters } = feesAt(tables, now);
+  const products = productsOn(tables, berlinDay(now));
+  const letterRows = Object.entries(letters).map(([fee, code]) => {
+    const p = products.find(x => x.code === code);
+    return { code, name: p?.name ?? null, priceCents: p ? cents(p.cost) : null, feeCents: cents(fee) };
+  }).sort((a, b) => a.code - b.code);
+  return [
+    { zone: 'Letter', rows: letterRows },
+    ...Object.entries(paket).map(([zone, list]) => ({
+      zone,
+      rows: Object.entries(list).map(([fee, code]) => ({ code, name: pakProductName(...code.split('.')), priceCents: cents(fee) - PAKET_FEE_CENTS, feeCents: cents(fee) }))
+    }))
+  ];
+}
+
 /** Tables' hash differs from the last one sent (`postage-tables.sha` in storagePath) → turbosales re-prices; → true if pinged. */
 export async function pingIfTablesChanged(storagePath, ping) {
   const file = path.join(storagePath, 'postage-tables.sha');
