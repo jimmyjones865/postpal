@@ -40,9 +40,9 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/db.js` — `openDb(dir)` → `postpal.db`: `labels` (whole label as JSON), `tracking`, `tracking_calls`, `done`, `outbox`. Order and money state stays in `cm-orders.json`, `paket-orders.json`, `topups.json`, settings in `settings.json`.
 - `lib/pdf-cropper.js` — pixel-scan content detection + page-box crop; rotation.
 - `lib/cups-printer.js` — IPP Print-Job with explicit media size; no answer in 30 s = failed (may still print).
-- `lib/european-address-parser.js` — heuristic parser; outputs German country names; also bundled into the frontend.
+- `lib/european-address-parser.js` — heuristic parser, one pattern each for street words, house numbers and second lines; outputs German country names; also bundled into the frontend.
 - `lib/address-rules.js` — DP charset allowlist, sanitize, DE `Straße` → `Str.`, field limits, name/additionalName swap; also bundled into the frontend.
-- `lib/country-codes.js` — country name / ISO2 / ISO3 → ISO3, `countryName(iso3)` German, `countryFlag(iso3)`; also bundled into the frontend.
+- `lib/country-codes.js` — country name / ISO2 / ISO3 → ISO3 (German + English names from `Intl`, other spellings in `COUNTRIES`), `countryName(iso3)` German, `countryFlag(iso3)`; also bundled into the frontend.
 - `lib/logger.js` — level-filtered console logger (`LOG_LEVEL`).
 - `cm-shipping.json` — CM shipping cost → letter product code, or `paket.<ISO3|EU>.<cost>` → Paket product (`.<service>` = insurance); volume-mounted.
 - `test/` — `npm test` (node:test) with anonymized fixtures; fake DHL client. Runs on the host and in the image.

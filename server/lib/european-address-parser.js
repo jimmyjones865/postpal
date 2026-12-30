@@ -98,66 +98,20 @@ const STREET_SUFFIXES = {
   en: ['street', 'st', 'road', 'rd', 'avenue', 'ave', 'lane', 'ln', 'drive', 'dr', 'way', 'court', 'ct', 'close', 'crescent', 'terrace', 'place', 'square']
 };
 
-// Flatten all suffixes for quick lookup
-const ALL_STREET_SUFFIXES = Object.values(STREET_SUFFIXES).flat();
+const SUFFIXES = [...new Set(Object.values(STREET_SUFFIXES).flat())].join('|');
+const STREET_SUFFIX = new RegExp(`\\b(?:${SUFFIXES})\\b|\\b(?:${SUFFIXES})\\s|(?:${SUFFIXES})$`, 'i');
 
-// Pre-compile street suffix regexes to avoid creating them repeatedly
-const SUFFIX_REGEXES = ALL_STREET_SUFFIXES.map(suffix => {
-  const escaped = suffix.replace('.', '\\.');
-  return new RegExp(`\\b${escaped}\\b|\\b${escaped}\\s|${escaped}$`, 'i');
-});
+// House number at the end ("Musterstraße 123 a", "1/2", "1-3") or at the start ("123a Main Street")
+const HOUSE_NUMBER = /^.+?\s+\d+(?:[/-]\d+)?\s?[a-zA-Z]?$|^\d+\s?[a-zA-Z]?\s+.+$/;
 
-// ============================================================
-// STREET NUMBER PATTERNS
-// ============================================================
-
-const STREET_NUMBER_PATTERNS = {
-  // Number at end: "Musterstraße 123" or "Musterstraße 123a" or "Musterstraße 123 A"
-  numberAtEnd: /^(.+?)\s+(\d+\s?[a-zA-Z]?)$/,
-  // Number at start: "123 Main Street" or "123a Main Street"
-  numberAtStart: /^(\d+\s?[a-zA-Z]?)\s+(.+)$/,
-  // German with slash: "Musterstraße 1/2"
-  withSlash: /^(.+?)\s+(\d+\/\d+\s?[a-zA-Z]?)$/,
-  // Range: "Musterstraße 1-3"
-  withRange: /^(.+?)\s+(\d+-\d+\s?[a-zA-Z]?)$/,
-};
-
-// ============================================================
-// ADDITIONAL LINE DETECTION PREFIXES
-// ============================================================
-
-const ADDITIONAL_LINE_PREFIXES = [
-  /^c\/o\s+/i,
-  /^z\.?\s?h\.?\s+/i,     // z.H. / z. H. (German: zu Händen)
-  /^attn\.?\s*:?\s*/i,
-  /^attention\s*:?\s*/i,
-  /^app\.?\s+/i,          // Apartment
-  /^apt\b\.?\s*/i,
-  /^(apartment|appartement|appt|lgh|lägenhet)\b\.?\s*/i,
-  /^wohnung\b\s*/i,
-  /^whg\b\.?\s*/i,
-  /^etage\b\s*/i,
-  /^stock\b\s*/i,
-  /^floor\b\s*/i,
-  /^og\s*$/i,             // Obergeschoss
-  /^ug\s*$/i,             // Untergeschoss
-  /^eg\s*$/i,             // Erdgeschoss
-  /^dg\s*$/i,             // Dachgeschoss
-  /^\d+\.\s*(og|etage|stock|floor)/i,
-  /^postfach\s+/i,
-  /^p\.?\s?o\.?\s?box\s*/i,
-  /^boîte\s+postale/i,    // French P.O. Box
-  /^casella\s+postale/i,  // Italian P.O. Box
-  /^apartado\b\s*/i,        // Spanish P.O. Box
-  /^unit\s+/i,
-  /^suite\s+/i,
-  /^ste\.?\s+/i,
-  /^building\s+/i,
-  /^bldg\.?\s+/i,
-  /^gebäude\s+/i,
-  /^bâtiment\s+/i,
-  /^edificio\s+/i,
-];
+// c/o, zu Händen, flat, floor, building, P.O. box (de, en, fr, it, es)
+const ADDITIONAL_LINE = new RegExp(`^(?:${[
+  'c/o\\s', 'z\\.?\\s?h\\.?\\s', 'attn', 'attention',
+  'app\\.?\\s', 'apt\\b', '(?:apartment|appartement|appt|lgh|lägenhet)\\b', '(?:app?t?|wohnung|unit|suite|#)\\s*\\.?\\s*\\d',
+  '(?:wohnung|whg|etage|stock|floor)\\b', '[oued]g\\s*$', '\\d+\\.\\s*(?:og|etage|stock|floor)',
+  'postfach\\s', 'p\\.?\\s?o\\.?\\s?box', 'boîte\\s+postale', 'casella\\s+postale', 'apartado\\b',
+  '(?:unit|suite|building|gebäude|bâtiment|edificio)\\s', '(?:ste|bldg)\\.?\\s',
+].join('|')})`, 'i');
 
 // ============================================================
 // MAIN PARSER FUNCTION
@@ -250,14 +204,14 @@ export function parseAddress(rawAddress) {
   const streetLines = remainingLines.map((_, i) => i).slice(1).filter(i => looksLikeStreet(remainingLines[i]));
   let streetLineIndex = streetLines.find(i => !isAdditionalLine(remainingLines[i])) ?? streetLines[0] ?? -1;
   if (streetLineIndex !== -1) {
-    result.street = normalizeStreet(remainingLines[streetLineIndex]);
+    result.street = remainingLines[streetLineIndex].replace(/\s+/g, ' ');
   }
 
   // If no obvious street found, use the last remaining line (before zip/city)
   if (streetLineIndex === -1 && remainingLines.length > 1) {
     const lastLine = remainingLines[remainingLines.length - 1];
     if (!isAdditionalLine(lastLine)) {
-      result.street = normalizeStreet(lastLine);
+      result.street = lastLine.replace(/\s+/g, ' ');
       streetLineIndex = remainingLines.length - 1;
     }
   }
@@ -267,28 +221,9 @@ export function parseAddress(rawAddress) {
     if (i === streetLineIndex) continue;
     
     const line = remainingLines[i];
-    if (isAdditionalLine(line)) {
-      // Lines like "c/o", apartment, floor go to addressLine2
-      if (!result.addressLine2) {
-        result.addressLine2 = line;
-      } else {
-        result.addressLine2 += `, ${line}`;
-      }
-    } else if (i < streetLineIndex || streetLineIndex === -1) {
-      // Lines before street (company name, etc.) go to additionalName
-      if (!result.additionalName) {
-        result.additionalName = line;
-      } else {
-        result.additionalName += `, ${line}`;
-      }
-    } else {
-      // Lines after street go to addressLine2
-      if (!result.addressLine2) {
-        result.addressLine2 = line;
-      } else {
-        result.addressLine2 += `, ${line}`;
-      }
-    }
+    // Before the street: company; flat, floor and what follows the street: second line
+    const field = !isAdditionalLine(line) && (i < streetLineIndex || streetLineIndex === -1) ? 'additionalName' : 'addressLine2';
+    result[field] = add(result[field], line);
   }
 
   return result;
@@ -327,52 +262,6 @@ function extractZipAndCity(line, explicitCountry) {
   return result;
 }
 
-/**
- * Check if a line looks like a street address
- */
-function looksLikeStreet(line) {
-  // Must contain a number (house number)
-  if (!/\d/.test(line)) return false;
-  
-  // Check for recognized street suffixes
-  if (hasRecognizedStreetSuffix(line)) return true;
-  
-  // Has number pattern typical of addresses
-  return STREET_NUMBER_PATTERNS.numberAtEnd.test(line) ||
-         STREET_NUMBER_PATTERNS.numberAtStart.test(line) ||
-         STREET_NUMBER_PATTERNS.withSlash.test(line) ||
-         STREET_NUMBER_PATTERNS.withRange.test(line);
-}
-
-/**
- * Check if line contains a recognized street suffix
- */
-function hasRecognizedStreetSuffix(line) {
-  const lineLower = line.toLowerCase();
-  return SUFFIX_REGEXES.some(regex => regex.test(lineLower));
-}
-
-// Pre-compiled whitespace regex for normalization
-const NORMALIZE_WHITESPACE = /\s+/g;
-
-/**
- * Normalize street format
- */
-function normalizeStreet(line) {
-  return line.replace(NORMALIZE_WHITESPACE, ' ').trim();
-}
-
-/**
- * Check if line is additional info (c/o, apartment, floor, etc.)
- */
-function isAdditionalLine(line) {
-  for (const pattern of ADDITIONAL_LINE_PREFIXES) {
-    if (pattern.test(line)) return true;
-  }
-  
-  // Short lines with apartment/unit numbers
-  if (/^(app?t?|wohnung|unit|suite|#)\s*\.?\s*\d+/i.test(line)) return true;
-  if (/^\d+\.\s*(stock|etage|og|floor)/i.test(line)) return true;
-  
-  return false;
-}
+const looksLikeStreet = line => /\d/.test(line) && (STREET_SUFFIX.test(line) || HOUSE_NUMBER.test(line));
+const isAdditionalLine = line => ADDITIONAL_LINE.test(line);
+const add = (text, line) => text ? `${text}, ${line}` : line;
