@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { errorText } from '@/lib/utils';
 
 const REFRESH_MS = 30_000;
 
@@ -14,7 +15,7 @@ export function useLiveData<T>(fetcher: () => Promise<T>) {
       setData(await fetcher());
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setLoading(false);
     }

@@ -5,7 +5,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { TrackedShipment, getTracked, markTrackedDone } from '@/services/labelService';
 import { copyToClipboard } from '@/lib/clipboard';
 import { t } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 import { when } from '@/lib/when';
 import { useLiveData } from '@/hooks/useLiveData';
 import { TrackingStatus } from '@/components/TrackingStatus';
@@ -35,7 +35,7 @@ export function TrackedView() {
       await markTrackedDone(key);
       setData(d => d && { ...d, shipments: d.shipments.filter(x => x.key !== key) });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(errorText(err));
     }
   };
 

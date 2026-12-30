@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import { AppConfig, IntakeSettings } from '@/types/shipping';
 import { json, post } from '@/services/labelService';
+import { errorText } from '@/lib/utils';
 
 type Patch = { [S in keyof AppConfig]?: AppConfig[S] extends unknown[] ? AppConfig[S] : Partial<{ [K in keyof AppConfig[S]]: AppConfig[S][K] | null }> };
 
@@ -24,7 +25,7 @@ export function useConfig() {
     try {
       setData(await json(await fetch('/api/settings')));
     } catch (e) {
-      toast.error('Settings', { description: (e as Error).message });
+      toast.error('Settings', { description: errorText(e) });
     }
   }, []);
 
@@ -47,7 +48,7 @@ export function useConfig() {
       // Keep what the user typed meanwhile; the next flush carries it
       if (!Object.keys(pending.current).length) setData(body);
     } catch (e) {
-      toast.error('Settings', { description: (e as Error).message });
+      toast.error('Settings', { description: errorText(e) });
       load();
     }
   }, [load]);

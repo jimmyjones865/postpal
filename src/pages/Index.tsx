@@ -22,6 +22,8 @@ import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { t } from '@/lib/i18n';
 
+const TABS = [['create', Mail], ['history', History], ['tracked', Truck], ['intake', Inbox], ['settings', Settings]] as const;
+
 const Index = () => {
   const {
     config,
@@ -35,10 +37,8 @@ const Index = () => {
     defaults,
     storedIntake
   } = useConfig();
-  const {
-    products,
-    isLoading: productsLoading
-  } = useProducts();
+  const { products: loadedProducts, error: productsError } = useProducts();
+  const products = useMemo(() => loadedProducts ?? [], [loadedProducts]);
   const {
     labels,
     isLoading: labelsLoading,
@@ -115,7 +115,7 @@ const Index = () => {
     onLabelSaved: handleLabelSaved,
   });
   };
-  if (!isLoaded || !config || !defaults || productsLoading) {
+  if (!isLoaded || !config || !defaults || !loadedProducts) {
     return <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="animate-pulse text-muted-foreground">{t('status.loading')}</div>
       </div>;
@@ -146,26 +146,12 @@ const Index = () => {
       <main className="max-w-7xl mx-auto p-4 sm:p-6">
         <Tabs value={tab} onValueChange={setTab} className="w-full">
           <TabsList className="flex h-auto w-full max-w-3xl mb-6 sm:grid sm:h-10 sm:grid-cols-5">
-            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="create">
-              <Mail className="w-4 h-4" />
-              {t('nav.createLabel')}
-            </TabsTrigger>
-            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="history">
-              <History className="w-4 h-4" />
-              {t('nav.history')} ({labels.length})
-            </TabsTrigger>
-            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="tracked">
-              <Truck className="w-4 h-4" />
-              {t('nav.tracked')}
-            </TabsTrigger>
-            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="intake">
-              <Inbox className="w-4 h-4" />
-              {t('nav.intake')}
-            </TabsTrigger>
-            <TabsTrigger className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value="settings">
-              <Settings className="w-4 h-4" />
-              {t('nav.settings')}
-            </TabsTrigger>
+            {TABS.map(([value, Icon]) => (
+              <TabsTrigger key={value} className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value={value}>
+                <Icon className="w-4 h-4" />
+                {t(`nav.${value}`)}{value === 'history' && ` (${labels.length})`}
+              </TabsTrigger>
+            ))}
           </TabsList>
           
           <TabsContent value="create" className="space-y-6">
@@ -201,6 +187,7 @@ const Index = () => {
             {/* Product selector */}
             <div className="bg-card border border-border rounded-lg p-4">
               <h2 className="text-sm font-medium mb-4">{t('product.selectProduct')}</h2>
+              {productsError && <p className="text-xs text-destructive mb-3">{t('product.loadFailed')}: {productsError}</p>}
               <ProductSelector products={products} selectedProduct={selectedProduct} onSelect={setSelectedProduct} onDoubleClick={handlePrint} hiddenProducts={config.hiddenProducts} paketProducts={paket.products} paketNote={paket.note} paketEmail={paketEmail} onPaketEmailChange={setPaketEmail} />
             </div>
           </TabsContent>

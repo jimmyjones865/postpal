@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { IntakeOrder, Upgrade, fixAddress, getIntake, submitPaketCart } from '@/services/labelService';
 import { t } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 import { when } from '@/lib/when';
 import { useLiveData } from '@/hooks/useLiveData';
 import { TrackingStatus } from '@/components/TrackingStatus';
@@ -48,7 +48,7 @@ function FixAddress({ order, onDone }: { order: IntakeOrder; onDone: () => void 
       toast.success(t('intake.fixAddressDone'), { description: `CM ${order.id}` });
       onDone();
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : String(err));
+      setProblem(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -86,7 +86,7 @@ export function IntakeView({ onUpgrade }: { onUpgrade: (u: Upgrade) => void }) {
       }
       load();
     } catch (err) {
-      toast.error(t('intake.cartFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('intake.cartFailed'), { description: errorText(err) });
     } finally {
       setSubmitting(false);
     }

@@ -3,7 +3,7 @@ import { Download, Printer, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ParsedAddress, formatParsedAddress } from '@/lib/address';
 import { printLabel, downloadLabel } from '@/services/labelService';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { toast } from 'sonner';
 import { t } from '@/lib/i18n';
@@ -37,7 +37,7 @@ export function LabelResult({
     try {
       await downloadLabel(purchasedLabelId);
     } catch (err) {
-      toast.error(t('toast.downloadFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('toast.downloadFailed'), { description: errorText(err) });
     } finally {
       setIsDownloading(false);
     }
@@ -49,7 +49,7 @@ export function LabelResult({
     try {
       await printLabel(purchasedLabelId);
     } catch (err) {
-      toast.error(t('toast.printFailed'), { description: err instanceof Error ? err.message : t('toast.printFailedDesc') });
+      toast.error(t('toast.printFailed'), { description: errorText(err) });
     } finally {
       setIsPrinting(false);
     }

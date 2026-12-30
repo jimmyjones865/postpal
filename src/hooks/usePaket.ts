@@ -6,6 +6,7 @@ import { validateAddress } from '@/lib/addressValidation';
 import { getCountryCode } from '@/lib/countryCodes';
 import { PaketProduct, createPaketOrder, getPaketProducts } from '@/services/labelService';
 import { t } from '@/lib/i18n';
+import { errorText } from '@/lib/utils';
 
 export const PAKET_PREFIX = 'paket:';
 export const isPaketCode = (code: string | null) => !!code?.startsWith(PAKET_PREFIX);
@@ -76,7 +77,7 @@ export function usePaket(parsedCountry: string) {
       return true;
     } catch (err) {
       win?.close();
-      toast.error(t('toast.paketOrderFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('toast.paketOrderFailed'), { description: errorText(err) });
       return false;
     } finally {
       inFlight.current = false;

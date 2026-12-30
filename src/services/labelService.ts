@@ -26,10 +26,12 @@ export interface StoredLabel {
   cmOrderId?: string;
   /** One letter for several orders: the first carries the postage */
   cmOrderIds?: string[];
+  /** Paket label */
+  meta?: { cmOrderId?: string };
   refund?: { shopRetoureId: string; retoureTransactionId: string; requestedAt: string; state?: 'open' | 'refunded' | 'rejected'; checkedAt?: string };
 }
 
-export const orderIdsOf = (l: StoredLabel) => l.cmOrderIds ?? (l.cmOrderId ? [l.cmOrderId] : []);
+export const orderIdsOf = (l: StoredLabel) => l.cmOrderIds ?? [l.cmOrderId ?? l.meta?.cmOrderId].filter(id => id !== undefined);
 
 /** Order's letter to be replaced: Create opens with its address + orders */
 export interface Upgrade {
@@ -141,10 +143,15 @@ export async function chargeWallet(amountCents: number): Promise<number | null> 
   return (await json<{ balance: number | null }>(await post('/wallet/charge', { amountCents }))).balance;
 }
 
-/** Original, uncropped PDF. */
-export function getLabelPdfUrl(id: string): string {
-  return `${API_BASE}/labels/${id}/pdf`;
+function saveAs(url: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
 }
+
+/** Original, uncropped PDF. */
+export const downloadOriginal = (label: StoredLabel) => saveAs(`${API_BASE}/labels/${label.id}/pdf`, label.filename);
 
 /** Prints a stored label on the CUPS printer from the settings. */
 export async function printLabel(id: string): Promise<void> {
@@ -153,13 +160,10 @@ export async function printLabel(id: string): Promise<void> {
 
 /** Downloads the PDF cropped to the settings' margins. */
 export async function downloadLabel(id: string): Promise<void> {
-  const response = await fetch(`${getLabelPdfUrl(id)}?cropped=1`);
+  const response = await fetch(`${API_BASE}/labels/${id}/pdf?cropped=1`);
   if (!response.ok) await json(response);
   const url = URL.createObjectURL(await response.blob());
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `label-${id}.pdf`;
-  a.click();
+  saveAs(url, `label-${id}.pdf`);
   URL.revokeObjectURL(url);
 }
 

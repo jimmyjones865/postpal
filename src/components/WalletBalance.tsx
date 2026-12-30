@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { Wallet, RefreshCw, AlertCircle, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 import { t } from '@/lib/i18n';
 import { getWalletBalance, chargeWallet } from '@/services/labelService';
 
@@ -29,7 +29,7 @@ export function WalletBalance({ balance, onBalanceChange, isConfigured }: Wallet
     try {
       onBalanceChange(await getWalletBalance());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch balance');
+      setError(errorText(err));
       onBalanceChange(null);
       console.error('Wallet balance error:', err);
     } finally {
@@ -57,7 +57,7 @@ export function WalletBalance({ balance, onBalanceChange, isConfigured }: Wallet
       toast.success(t('toast.topUpDone'));
       setTopUpOpen(false);
     } catch (err) {
-      toast.error(t('toast.topUpFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('toast.topUpFailed'), { description: errorText(err) });
     } finally {
       setChargingEur(null);
     }

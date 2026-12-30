@@ -1,7 +1,7 @@
 {
   "app.title": "Post Pal",
   "app.subtitle": "Deutsche Post Labels",
-  "nav.createLabel": "Label erstellen",
+  "nav.create": "Label erstellen",
   "nav.history": "Verlauf",
   "nav.settings": "Einstellungen",
   "address.pasteAddress": "Adresse einfügen",
@@ -27,6 +27,7 @@
   "address.country": "Land",
   "address.countryPlaceholder": "Deutschland",
   "validation.onlyFourLinesAllowed": "Nur 4 Adresszeilen erlaubt. Entferne entweder Firma/c/o oder Whg/Etage.",
+  "product.loadFailed": "Produkte nicht geladen",
   "product.selectProduct": "Produkt auswählen",
   "product.domestic": "Inland (DE)",
   "product.international": "International",

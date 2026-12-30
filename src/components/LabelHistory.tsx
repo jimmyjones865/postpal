@@ -5,9 +5,9 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { StoredLabel, Upgrade, orderIdsOf, printLabel, getLabelPdfUrl } from '@/services/labelService';
+import { StoredLabel, Upgrade, orderIdsOf, printLabel, downloadOriginal } from '@/services/labelService';
 import { toast } from 'sonner';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 import { t } from '@/lib/i18n';
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]];
@@ -23,9 +23,9 @@ interface LabelHistoryProps {
   error: string | null;
   onRefresh: () => void;
   onDelete: (id: string) => Promise<void>;
-  onRefund: (id: string) => Promise<void>;
+  onRefund: (id: string) => Promise<StoredLabel>;
   onCheckRefund: (id: string) => Promise<StoredLabel>;
-  onLink: (id: string, orderIds: string) => Promise<void>;
+  onLink: (id: string, orderIds: string) => Promise<StoredLabel>;
   onUpgrade: (u: Upgrade) => void;
   trackedCodes: Set<string>;
 }
@@ -44,7 +44,7 @@ function LinkForm({ label, onLink, onDone }: { label: StoredLabel; onLink: Label
       toast.success(t('order.linked'));
       onDone();
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : String(err));
+      setProblem(errorText(err));
       setBusy(false);
     }
   };
@@ -62,69 +62,32 @@ function LinkForm({ label, onLink, onDone }: { label: StoredLabel; onLink: Label
 }
 
 export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, onRefund, onCheckRefund, onLink, onUpgrade, trackedCodes }: LabelHistoryProps) {
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [printingId, setPrintingId] = useState<string | null>(null);
-  const [refundingId, setRefundingId] = useState<string | null>(null);
-  const [checkingId, setCheckingId] = useState<string | null>(null);
+  // `<action> <label id>` under way
+  const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'refund' | 'delete'; label: StoredLabel } | null>(null);
   const [linkingId, setLinkingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const handlePrint = async (label: StoredLabel) => {
-    setPrintingId(label.id);
-    try {
-      await printLabel(label.id);
-    } catch (err) {
-      toast.error(t('toast.printFailed'), { description: err instanceof Error ? err.message : t('toast.printFailedDesc') });
-    } finally {
-      setPrintingId(null);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
+  const run = async (action: string, id: string, fn: () => Promise<unknown>, failed: string) => {
     setConfirm(null);
-    setDeletingId(id);
+    setBusy(`${action} ${id}`);
     try {
-      await onDelete(id);
-    } catch {
-      toast.error(t('toast.deleteFailed'));
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const handleRefund = async (label: StoredLabel) => {
-    setConfirm(null);
-    setRefundingId(label.id);
-    try {
-      await onRefund(label.id);
-      toast.success(t('toast.refundRequested'));
+      await fn();
     } catch (err) {
-      toast.error(t('toast.refundFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t(failed), { description: errorText(err) });
     } finally {
-      setRefundingId(null);
+      setBusy(null);
     }
   };
-
-  const handleCheckRefund = async (id: string) => {
-    setCheckingId(id);
-    try {
-      const updated = await onCheckRefund(id);
-      if (updated.refund?.state === 'open') toast.info(t('toast.refundStillOpen'));
-    } catch (err) {
-      toast.error(t('toast.refundCheckFailed'), { description: err instanceof Error ? err.message : undefined });
-    } finally {
-      setCheckingId(null);
-    }
-  };
-
-  const handleDownload = (label: StoredLabel) => {
-    const url = getLabelPdfUrl(label.id);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = label.filename;
-    a.click();
-  };
+  const handlePrint = (id: string) => run('print', id, () => printLabel(id), 'toast.printFailed');
+  const handleDelete = (id: string) => run('delete', id, () => onDelete(id), 'toast.deleteFailed');
+  const handleRefund = (id: string) => run('refund', id, async () => {
+    await onRefund(id);
+    toast.success(t('toast.refundRequested'));
+  }, 'toast.refundFailed');
+  const handleCheckRefund = (id: string) => run('check', id, async () => {
+    if ((await onCheckRefund(id)).refund?.state === 'open') toast.info(t('toast.refundStillOpen'));
+  }, 'toast.refundCheckFailed');
 
   const handleCopyId = async (id: string, labelId: string) => {
     const success = await copyToClipboard(id);
@@ -198,11 +161,11 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                           type="button"
                           className="p-0.5 hover:text-foreground disabled:opacity-50"
                           onClick={() => handleCheckRefund(label.id)}
-                          disabled={checkingId === label.id}
+                          disabled={busy === `check ${label.id}`}
                           title={t('history.checkRefund')}
                           aria-label={t('history.checkRefund')}
                         >
-                          <RefreshCw className={cn('w-3 h-3', checkingId === label.id && 'animate-spin')} />
+                          <RefreshCw className={cn('w-3 h-3', busy === `check ${label.id}` && 'animate-spin')} />
                         </button>
                       </span>
                     )}
@@ -283,7 +246,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                     variant="ghost"
                     size="sm"
                     className="h-7 px-2"
-                    onClick={() => handleDownload(label)}
+                    onClick={() => downloadOriginal(label)}
                   >
                     {t('print.download')}
                   </Button>
@@ -291,8 +254,8 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                     variant="ghost"
                     size="sm"
                     className="h-7 px-2"
-                    onClick={() => handlePrint(label)}
-                    disabled={printingId === label.id}
+                    onClick={() => handlePrint(label.id)}
+                    disabled={busy === `print ${label.id}`}
                   >
                     <Printer className="w-3 h-3 mr-1" />
                     {t('print.print')}
@@ -302,7 +265,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                     size="sm"
                     className="h-7 px-2"
                     onClick={() => setConfirm({ kind: 'delete', label })}
-                    disabled={deletingId === label.id}
+                    disabled={busy === `delete ${label.id}`}
                     title={t('history.delete')}
                   >
                     <Trash2 className="w-3 h-3" />
@@ -313,7 +276,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
                       size="sm"
                       className="h-7 px-2 text-destructive hover:text-destructive"
                       onClick={() => setConfirm({ kind: 'refund', label })}
-                      disabled={refundingId === label.id}
+                      disabled={busy === `refund ${label.id}`}
                       title={t('history.refund')}
                     >
                       <Undo2 className="w-3 h-3" />
@@ -337,7 +300,7 @@ export function LabelHistory({ labels, isLoading, error, onRefresh, onDelete, on
         cancelLabel={t('history.cancel')}
         onConfirm={() => {
           if (confirm?.kind === 'delete') handleDelete(confirm.label.id);
-          else if (confirm) handleRefund(confirm.label);
+          else if (confirm) handleRefund(confirm.label.id);
         }}
         onCancel={() => setConfirm(null)}
       />
