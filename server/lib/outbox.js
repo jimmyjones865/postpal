@@ -1,65 +1,52 @@
-// File-backed outbox to turbosales (SALES_URL; unset = off). Added items are saved first, sent in the background,
-// removed once accepted; a failure keeps them for the next try (every 5 min). Never throws.
-import fs from 'fs/promises';
-import path from 'path';
+// Outbox to turbosales (SALES_URL; unset = off), table `outbox`: saved first, sent in the background in order, removed
+// once accepted, retried every 5 min. A 404 (address before its sale) or 5xx stays; any other 4xx won't heal and goes.
+import { openDb } from './db.js';
 import { logger } from './logger.js';
-import { writeJson } from './json-file.js';
 
 const RETRY_MS = 5 * 60_000;
+let db = null;
+let queue = Promise.resolve();
 
-/** send(list, progress(rest)) → the items still to keep (throw = keep what progress last saved, else all). → { init(storagePath) → interval, add(items), flush() → number sent }. */
-export function createOutbox(fileName, send, tag) {
-  let file = null;
-  let queue = Promise.resolve();
-  const serial = fn => (queue = queue.then(fn, fn));
-  const on = () => file && process.env.SALES_URL;
-
-  async function load() {
-    try {
-      return JSON.parse(await fs.readFile(file, 'utf8'));
-    } catch (err) {
-      if (err.code !== 'ENOENT') logger.warn(`[${tag}] Outbox unreadable:`, err.message);
-      return [];
-    }
+async function send() {
+  let sent = 0;
+  for (const { id, path, body } of db.prepare('SELECT * FROM outbox ORDER BY id').all()) {
+    const res = await fetch(new URL(path, process.env.SALES_URL), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      signal: AbortSignal.timeout(10_000)
+    });
+    if (res.status === 404 || res.status >= 500) continue;
+    if (!res.ok) logger.error('[Sales] Push rejected, dropped:', path, res.status, (await res.text()).slice(0, 200));
+    db.prepare('DELETE FROM outbox WHERE id = ?').run(id);
+    sent++;
   }
-  const save = list => writeJson(file, list);
-
-  function flush() {
-    if (!on()) return Promise.resolve(0);
-    return serial(async () => {
-      const list = await load();
-      if (!list.length) return 0;
-      let left = list;
-      const progress = async rest => { left = rest; await save(rest); };
-      try {
-        await progress(await send(list, progress));
-      } catch (err) {
-        logger.warn(`[${tag}] Push failed, kept for retry:`, err.message);
-      }
-      return list.length - left.length;
-    }).catch(() => 0);
-  }
-
-  return {
-    init(storagePath) {
-      file = path.join(storagePath, fileName);
-      flush();
-      return setInterval(flush, RETRY_MS).unref();
-    },
-    add(items) {
-      if (!on() || !items.length) return Promise.resolve();
-      return serial(async () => save([...(await load()), ...items])).then(flush).catch(err => logger.warn(`[${tag}] Queue error:`, err.message));
-    },
-    flush
-  };
+  return sent;
 }
 
-/** POST json to SALES_URL + urlPath → the Response; throws on network failure. */
-export function postSales(urlPath, body) {
-  return fetch(new URL(urlPath, process.env.SALES_URL), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000)
-  });
+/** Sends what waits, after any run under way; → number gone from the outbox. Never throws. */
+export function flushOutbox() {
+  if (!db || !process.env.SALES_URL) return Promise.resolve(0);
+  return (queue = queue.then(send).catch(err => {
+    logger.warn('[Sales] Push failed, kept for retry:', err.message);
+    return 0;
+  }));
+}
+
+/** → interval handle */
+export function startOutbox(storagePath) {
+  db = openDb(storagePath);
+  flushOutbox();
+  return setInterval(flushOutbox, RETRY_MS).unref();
+}
+
+/** Saves a POST and sends it in the background. Never throws. */
+export async function post(path, body) {
+  if (!db || !process.env.SALES_URL) return;
+  try {
+    db.prepare('INSERT INTO outbox (path, body) VALUES (?, ?)').run(path, JSON.stringify(body));
+  } catch (err) {
+    return logger.error('[Sales] Not saved for sending:', path, err.message);
+  }
+  await flushOutbox();
 }

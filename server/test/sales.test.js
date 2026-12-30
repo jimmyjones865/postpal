@@ -5,7 +5,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { initSales, flushSales, pushPostage, pushAddress, pushReprice, paketPostageEur } from '../lib/sales.js';
+import { openDb } from '../lib/db.js';
+import { flushOutbox, startOutbox } from '../lib/outbox.js';
+import { pushPostage, pushAddress, pushReprice, paketPostageEur } from '../lib/sales.js';
 import { pingIfTablesChanged } from '../lib/postage.js';
 
 test('sales outbox: saved first, kept while turbosales is down or answers 404/5xx, a bad request dropped', async () => {
@@ -21,10 +23,10 @@ test('sales outbox: saved first, kept while turbosales is down or answers 404/5x
     });
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const outbox = async () => JSON.parse(await fs.readFile(path.join(dir, 'sales-outbox.json'), 'utf8'));
+  const outbox = () => openDb(dir).prepare('SELECT path, body FROM outbox ORDER BY id').all().map(r => ({ path: r.path, body: JSON.parse(r.body) }));
   try {
     delete process.env.SALES_URL;
-    clearInterval(initSales(dir));
+    clearInterval(startOutbox(dir));
     await pushPostage('1', 1.8, 'Standardbrief');
     assert.equal(got.length, 0);
     process.env.SALES_URL = `http://127.0.0.1:${server.address().port}`;
@@ -37,10 +39,10 @@ test('sales outbox: saved first, kept while turbosales is down or answers 404/5x
     const postage = { path: '/api/sales/1/postage', body: { postageEur: 1.8, product: 'Standardbrief' } };
     const address = { path: '/api/sales/1/address', body: { addressLines: ['A', 'B'] } };
     const reprice = { path: '/api/postage/reprice', body: {} };
-    assert.deepEqual(await outbox(), [postage, address, reprice]);
+    assert.deepEqual(outbox(), [postage, address, reprice]);
     status = 200;
-    assert.equal(await flushSales(), 2);
-    assert.deepEqual(await outbox(), [address]);
+    assert.equal(await flushOutbox(), 2);
+    assert.deepEqual(outbox(), [address]);
     assert.deepEqual(got.slice(-3).map(g => [g.url, g.body]), [[postage.path, postage.body], [address.path, address.body], [reprice.path, reprice.body]]);
   } finally {
     delete process.env.SALES_URL;

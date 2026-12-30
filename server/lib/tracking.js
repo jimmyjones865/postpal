@@ -1,43 +1,26 @@
 // DHL Shipment Tracking – Unified: polls every open tracked shipment, keeps DHL's latest status per tracking number.
 // Same key as Private Shipping. Quota 250 calls/day, 1 call/s.
-import fs from 'fs/promises';
-import path from 'path';
-import { logger } from './logger.js';
-import { writeJson } from './json-file.js';
 import { berlinDay } from './config.js';
+import { openDb } from './db.js';
+import { logger } from './logger.js';
 
 export const TRACK_URL = 'https://www.deutschepost.de/en/s/shipment-tracking.html?piececode=';
 /** DHL sends trackId only for international Einschreiben; domestic ones are tracked by voucherId. */
 export const letterTrackId = label => label.trackId || label.voucherId || null;
+export const letterTracking = id => ({ id, url: TRACK_URL + encodeURIComponent(id) });
 
 const URL = 'https://api-eu.dhl.com/track/shipments?trackingNumber=';
 const TIMEOUT_MS = 30_000;
 const GAP_MS = 1100;
 
-/**
- * State `tracking.json`: { day, calls, shipments: { id: { statusCode, status, statusAt, checkedAt } } }.
- * `calls` counts per Berlin day and survives restarts, so the daily cap holds across deploys.
- */
+/** Tables `tracking` (latest status per number) and `tracking_calls` (per Berlin day: the daily cap holds across restarts). */
 export function createTracker({
   storagePath, apiKey, listIds, onDelivered = () => {},
   dailyCalls = 240, intervalMs = 6 * 3600_000,
   fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => new Date(),
 }) {
-  const file = path.join(storagePath, 'tracking.json');
-  let state = { day: null, calls: 0, shipments: {} };
-  let loaded = false;
+  const db = openDb(storagePath);
   let running = null;
-
-  async function load() {
-    try {
-      state = JSON.parse(await fs.readFile(file, 'utf8'));
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
-    }
-    loaded = true;
-  }
-
-  const save = () => writeJson(file, state);
 
   async function check(id) {
     const res = await fetchFn(URL + encodeURIComponent(id), { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'DHL-API-Key': apiKey, accept: 'application/json' } });
@@ -55,39 +38,40 @@ export function createTracker({
   }
 
   async function poll() {
-    if (!loaded) await load();
-    const ids = new Set(await listIds());
-    for (const id of Object.keys(state.shipments)) if (!ids.has(id)) delete state.shipments[id];
+    const ids = [...new Set(await listIds())];
+    db.prepare('DELETE FROM tracking WHERE id NOT IN (SELECT value FROM json_each(?))').run(JSON.stringify(ids));
+    const known = new Map(db.prepare('SELECT id, status_code, checked_at FROM tracking').all().map(r => [r.id, r]));
 
     const day = berlinDay(now());
-    if (state.day !== day) Object.assign(state, { day, calls: 0 });
-    const runs = Math.max(1, Math.round(86_400_000 / intervalMs));
-    const perRun = Math.floor(dailyCalls / runs);
-    const fresh = now().getTime() - intervalMs / 2;
+    db.prepare('DELETE FROM tracking_calls WHERE day <> ?').run(day);
+    let calls = db.prepare('SELECT calls FROM tracking_calls WHERE day = ?').get(day)?.calls ?? 0;
+    const perRun = Math.floor(dailyCalls / Math.max(1, Math.round(86_400_000 / intervalMs)));
+    const fresh = new Date(now().getTime() - intervalMs / 2).toISOString();
+    const checkedAt = id => known.get(id)?.checked_at ?? '';
 
-    const due = [...ids]
-      .filter(id => state.shipments[id]?.statusCode !== 'delivered')
-      .filter(id => !(Date.parse(state.shipments[id]?.checkedAt) > fresh))
-      .sort((a, b) => (Date.parse(state.shipments[a]?.checkedAt) || 0) - (Date.parse(state.shipments[b]?.checkedAt) || 0))
-      .slice(0, Math.max(0, Math.min(perRun, dailyCalls - state.calls)));
+    const due = ids
+      .filter(id => known.get(id)?.status_code !== 'delivered' && checkedAt(id) <= fresh)
+      .sort((a, b) => checkedAt(a).localeCompare(checkedAt(b)))
+      .slice(0, Math.max(0, Math.min(perRun, dailyCalls - calls)));
 
     let n = 0;
     for (const id of due) {
       if (n++) await sleep(GAP_MS);
-      state.calls++;
+      db.prepare('INSERT INTO tracking_calls VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET calls = excluded.calls').run(day, ++calls);
       try {
         const r = await check(id);
-        const was = state.shipments[id]?.statusCode;
-        state.shipments[id] = { ...state.shipments[id], ...r, checkedAt: now().toISOString() };
-        if (r?.statusCode === 'delivered' && was !== 'delivered')
+        // No answer yet or no more: the last status stays
+        db.prepare(`INSERT INTO tracking (id, status_code, status, status_at, checked_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET checked_at = excluded.checked_at
+          ${r ? ', status_code = excluded.status_code, status = excluded.status, status_at = excluded.status_at' : ''}`)
+          .run(id, r?.statusCode ?? null, r?.status ?? null, r?.statusAt ?? null, now().toISOString());
+        if (r?.statusCode === 'delivered')
           Promise.resolve().then(() => onDelivered(id, r)).catch(err => logger.warn(`[Tracking] ${id} delivered hook: ${err.message}`));
       } catch (err) {
         logger.warn(`[Tracking] ${id}: ${err.message}`);
         if (err.status === 429 || err.status === 401 || err.status === 403) break;
       }
     }
-    await save();
-    if (due.length) logger.info(`[Tracking] checked ${n}/${ids.size}, ${state.calls}/${dailyCalls} calls today`);
+    if (due.length) logger.info(`[Tracking] checked ${n}/${ids.length}, ${calls}/${dailyCalls} calls today`);
   }
 
   // Never overlaps itself; errors only logged
@@ -99,10 +83,9 @@ export function createTracker({
       run();
       return setInterval(run, intervalMs);
     },
-    /** { statusCode, status, statusAt } for a tracking number, or {} if never seen */
-    get(id) {
-      const s = state.shipments[id];
-      return s?.statusCode ? { statusCode: s.statusCode, status: s.status, statusAt: s.statusAt } : {};
-    },
+    /** tracking entries ({ id, … }) with DHL's statusCode, status, statusAt where seen */
+    withStatus: entries => entries.map(t => ({
+      ...t, ...db.prepare('SELECT status_code AS statusCode, status, status_at AS statusAt FROM tracking WHERE id = ? AND status_code IS NOT NULL').get(t.id),
+    })),
   };
 }

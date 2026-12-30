@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { openDb } from '../lib/db.js';
 import { createTracker } from '../lib/tracking.js';
+
+const seen = (t, id) => { const [{ id: _, ...status }] = t.withStatus([{ id }]); return status; };
 
 const dir = () => fs.mkdtemp(path.join(os.tmpdir(), 'tracking-'));
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
@@ -30,9 +33,9 @@ test('stores statusCode, readable status and DHL timestamp per tracking number',
   const s = setup({ ids: ['A', 'B', 'C'], answers: { A: shipment('transit'), B: shipment('delivered', { timestamp: '2026-12-03T14:00:00+01:00', description: 'Delivered.' }) } });
   const t = s.make(p);
   await t.poll();
-  assert.deepEqual(t.get('A'), { statusCode: 'transit', status: 'Pick-up was successful.', statusAt: '2026-12-04T10:18:00' });
-  assert.deepEqual(t.get('B'), { statusCode: 'delivered', status: 'Delivered.', statusAt: '2026-12-03T14:00:00+01:00' });
-  assert.deepEqual(t.get('C'), {}, '404 = not known to DHL yet');
+  assert.deepEqual(seen(t, 'A'), { statusCode: 'transit', status: 'Pick-up was successful.', statusAt: '2026-12-04T10:18:00' });
+  assert.deepEqual(seen(t, 'B'), { statusCode: 'delivered', status: 'Delivered.', statusAt: '2026-12-03T14:00:00+01:00' });
+  assert.deepEqual(seen(t, 'C'), {}, '404 = not known to DHL yet');
   assert.equal(s.calls[0].key, 'k');
 });
 
@@ -45,7 +48,7 @@ test('delivered and recently checked shipments are skipped; state survives resta
   const t2 = s.make(p);
   await t2.poll();
   assert.equal(s.calls.length, 2, 'restart right after: nothing due');
-  assert.equal(t2.get('B').statusCode, 'delivered');
+  assert.equal(seen(t2, 'B').statusCode, 'delivered');
 
   s.clock.t += 6 * 3600_000;
   await t2.poll();
@@ -73,7 +76,7 @@ test('auth / rate errors stop the run; other errors skip one', async () => {
   const t = s.make(p);
   await t.poll();
   assert.deepEqual(s.calls.map(c => c.id), ['A', 'B']);
-  assert.deepEqual(t.get('C'), {});
+  assert.deepEqual(seen(t, 'C'), {});
 });
 
 test('shipments gone from the source list are dropped', async () => {
@@ -84,21 +87,20 @@ test('shipments gone from the source list are dropped', async () => {
   await t.poll();
   ids.pop();
   await t.poll();
-  const saved = JSON.parse(await fs.readFile(path.join(p, 'tracking.json'), 'utf8'));
-  assert.deepEqual(Object.keys(saved.shipments), ['A']);
+  assert.deepEqual(openDb(p).prepare('SELECT id FROM tracking').all().map(r => r.id), ['A']);
 });
 
 test('onDelivered: once, when a number turns delivered', async () => {
   const p = await dir();
-  const seen = [];
+  const told = [];
   const clock = { t: Date.parse('2026-12-04T12:00:00Z') };
   const answers = { A: shipment('transit'), B: shipment('delivered', { timestamp: '2026-12-03T14:00:00+01:00' }) };
-  const s = setup({ ids: ['A', 'B'], answers, clock, onDelivered: (id, r) => seen.push([id, r.statusAt]) });
+  const s = setup({ ids: ['A', 'B'], answers, clock, onDelivered: (id, r) => told.push([id, r.statusAt]) });
   const t = s.make(p);
   await t.poll();
   answers.A = shipment('delivered', { timestamp: '2026-12-04T18:00:00+01:00' });
   clock.t += 7 * 3600_000;
   await t.poll();
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(seen, [['B', '2026-12-03T14:00:00+01:00'], ['A', '2026-12-04T18:00:00+01:00']]);
+  assert.deepEqual(told, [['B', '2026-12-03T14:00:00+01:00'], ['A', '2026-12-04T18:00:00+01:00']]);
 });

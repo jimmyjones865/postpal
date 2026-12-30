@@ -2,7 +2,7 @@
 
 Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express (ESM JS). They talk only via `/api/*`.
 
-- `backup.sh` — host cron 04:58: `docker cp` of the `labels-data` volume (state JSON, written by rename, + label PDFs) → borg repo `postpal` on the Storage Box, encrypted (`repokey`; `.backup.env`: `BORG_PASSPHRASE`, `HETZNER_USER` / `HETZNER_URL`, not `.env`, which goes into the container). Keeps 7 daily / 4 weekly / 12 monthly.
+- `backup.sh` — host cron 04:58: `docker cp` of the `labels-data` volume (state JSON, written by rename, + label PDFs; `postpal.db` as a `VACUUM INTO` copy) → borg repo `postpal` on the Storage Box, encrypted (`repokey`; `.backup.env`: `BORG_PASSPHRASE`, `HETZNER_USER` / `HETZNER_URL`, not `.env`, which goes into the container). Keeps 7 daily / 4 weekly / 12 monthly.
 
 ## Server (`server/`)
 - `index.js` — Express app: JSON body, `/api` router, `/products.json` (today's products via `tablesOn`), static frontend, SPA fallback, graceful shutdown.
@@ -12,7 +12,7 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `routes/paket.js` — `/api/paket`: products by country (`ALL` = DE+EU union for the hide list), orders (POST manual), cart-id fallback, `GET /pay/:id`, `GET /pay-all` (303 to DHL or small Nord HTML page).
 - `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first. Tracking entries carry DHL status (below).
 - `routes/tracked.js` — `listShipments` (CM tracked letters + all Paket orders; also the tracker's input). `GET /api/tracked`: those not marked done, with country flag + DHL status; `POST /:key/done` (`cm:<id>` / `paket:<id>`); `GET /order/:orderKey` (`cm:<id>`) → `{ tracking }` of that order, done or not; `POST /order/:orderKey/done` = all its shipments done (both 404 none; lairwatch `cm-watch.user.js` sale page, done on submit to CM). Entries carry `orderKey` (Paket: only with a CM order id). State `tracked-done.json`: `since` = first use − 3 days (older = done), done marks pruned with their source order.
-- `lib/tracking.js` — DHL Shipment Tracking – Unified poller (`onDelivered(id, status)` once per number turning delivered) (spec `track_5.yaml`, v1.5.8): every 6 h, each not-delivered tracking number from `listShipments`, ≥ 1.1 s apart; ≤ 240 calls per Berlin day (quota 250), split over the runs, oldest check first. State `tracking.json` (counter survives restarts). `get(id)` → `{ statusCode, status, statusAt }` merged into each `tracking[]` entry.
+- `lib/tracking.js` — DHL Shipment Tracking – Unified poller (`onDelivered(id, status)` once per number turning delivered) (spec `track_5.yaml`, v1.5.8): every 6 h, each not-delivered tracking number from `listShipments`, ≥ 1.1 s apart; ≤ 240 calls per Berlin day (quota 250), split over the runs, oldest check first. Tables `tracking`, `tracking_calls` (counter survives restarts). `withStatus(entries)` adds `{ statusCode, status, statusAt }` to `tracking[]` entries.
 - `lib/settings.js` — UI-editable settings in `PDF_STORAGE_PATH/settings.json`; effective = override ?? env ?? default.
 - `lib/config.js` — `envNum`, `berlinDay`. `lib/json-file.js` — `writeJson` (tmp + rename), every state file.
 - `lib/purchase.js` — `buyLabel` (reserve shopOrderId → checkout → download → store) and `recoverLabel`; `letterSender` / `missingSender` = sender from the settings. Shared by UI route and CM orders.
@@ -30,13 +30,14 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/cm-decide.js` — `decide` (all no-buy rules, Paket vs letter; fees at the order's time, then the other period's; refused by both → reason of the table that knows the fee), `itemBlock`. Mail parsing: intake (`cm.js`).
 - `lib/plz-check.js` — DE PLZ vs city via OpenPLZ API; warn-only line in CM order summary, never blocks.
 - `lib/discord.js` — `notify(text)`: webhook notice, never throws.
-- `lib/outbox.js` — `createOutbox(file, send)`: file-backed outbox in the storage dir, saved first, sent in the background, removed once accepted, retried every 5 min; off without `SALES_URL`. Used by `sales.js` + `events.js`.
-- `lib/sales.js` — postage, fixed address, fee-table re-price ping (`pushReprice` → turbosales `POST /api/postage/reprice`) via outbox `sales-outbox.json`; each item alone: 404 / 5xx kept, other 4xx dropped with warn. Fee tables: `pingIfTablesChanged` (postage.js) hashes `loadTables()` at start + every 10 min vs `postage-tables.sha`. Sales come from intake.
+- `lib/outbox.js` — the one outbox to turbosales, table `outbox`: `post(path, body)` saved first, sent in the background in order, removed once accepted, retried every 5 min; off without `SALES_URL`. 404 / 5xx stay, any other 4xx dropped with an error line. Used by `sales.js` + `events.js`.
+- `lib/sales.js` — postage, fixed address, fee-table re-price ping (`pushReprice` → turbosales `POST /api/postage/reprice`) via the outbox. Fee tables: `pingIfTablesChanged` (postage.js) hashes `loadTables()` at start + every 10 min vs `postage-tables.sha`. Sales come from intake.
 - `lib/events.js` — order events → turbosales `POST /api/events` (`SALES_URL`, off when unset), source `postpal`: `shipped` when a CM label is stored (`label-outcome.js`; at = label `createdAt`, detail = tracking number: letters only when `tracked`, Paket `shipmentNumber`), `delivered` when the tracker first sees `statusCode` delivered (at = DHL `statusAt` verbatim, detail = tracking number; orders via `trackingOrders(labels)` / `orderIdsOf`: label `cmOrderIds` / `cmOrderId` / `meta.cmOrderId`). Outbox `events-outbox.json` (outbox.js, chunks of 1000; `initEvents`). Never awaited by label buying; turbosales ignores re-sent events.
 - `lib/dhl-mail.js` — the only mailbox access: DHL's paid-cart mails (IMAP, only with `MAIL_*`), header / DKIM helpers, archive. CM mails: intake.
 - `lib/topups.js` — top-up limits + ledger `topups.json`, shared by UI and auto top-up.
 - `lib/print-label.js` — `printWithSettings`: crop → rotate → CUPS, paper length = content; `croppedPdf` (download). Printer values from `settings.json`.
-- `lib/label-storage.js` — PDFs + `labels.json` metadata; retention cleanup.
+- `lib/label-storage.js` — PDFs + table `labels`; retention cleanup.
+- `lib/db.js` — `openDb(dir)` → `postpal.db`: `labels` (whole label as JSON), `tracking`, `tracking_calls`, `done`, `outbox`. Order and money state stays in `cm-orders.json`, `paket-orders.json`, `topups.json`, settings in `settings.json`.
 - `lib/pdf-cropper.js` — pixel-scan content detection + page-box crop; rotation.
 - `lib/cups-printer.js` — IPP Print-Job with explicit media size; no answer in 30 s = failed (may still print).
 - `lib/european-address-parser.js` — heuristic parser; outputs German country names; also bundled into the frontend.
@@ -82,7 +83,6 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - Landscape applies to letters only; Paket always prints portrait. `print-label.js` remaps margins into portrait space before cropping, because the PDF is rotated 90° CW afterwards. Change one side and the other must change too.
 - `dhl-paket` labels (MOPS 70×170 mm) get +2 mm top / +3 mm bottom on top of the settings margins (`PAKET_EXTRA_MM`).
 - `pdf-cropper.js` thresholds and retry passes were tuned against real DHL labels — change only with real labels to test. Crop math assumes MediaBox starts at (0,0). Stays on `pdfjs-dist` 3.x: newer ones need `@napi-rs/canvas`, whose musl build dies with `Illegal instruction` on alpext's CPU (no AVX; pdfjs 6 itself crops all 305 stored labels the same to 0.2 mm). Until then `isEvalSupported: false` closes its known hole. Crop test runs in the image: `docker run --rm --entrypoint node postpal-app --test test/pdf-cropper.test.js`. `overrides` in `server/package.json` points pdfjs' optional `canvas` at the top-level 3.x; npm won't apply overrides to existing lock entries — delete them from `package-lock.json` and re-resolve. Alpine host has no canvas prebuild: local install needs `--ignore-scripts`.
-- `label-storage.js`: every metadata change goes through `updateMetadata` (queued load→mutate→save); writing `labels.json` directly loses concurrent changes.
 - Shutdown (SIGTERM/SIGINT) drains requests and lets the CM poll finish its current order, capped at 150 s; compose `stop_grace_period` 160 s must stay above it.
 - UI and CM intake share one printer/sender config (`settings.json`). `settings.json` holds only changed values; `null` in a PATCH drops one; validated on write (400); keys of removed settings are ignored on load. Env defaults: intake section only.
 

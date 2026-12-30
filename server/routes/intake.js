@@ -1,9 +1,9 @@
 import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
-import { TRACK_URL as LETTER_TRACK_URL, letterTrackId } from '../lib/tracking.js';
+import { letterTracking, letterTrackId } from '../lib/tracking.js';
 import { orderIdsOf } from '../lib/events.js';
-import { TRACK_URL as PAKET_TRACK_URL } from '../lib/paket.js';
+import { paketTracking } from '../lib/paket.js';
 
 // Discord item block ("\n```\n…\n```") → plain lines
 const itemLines = block => (block || '').split('\n').filter(l => l && l !== '```');
@@ -34,7 +34,7 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
       productName: o.productName,
       payUrl: o.status === 'awaiting-pay' ? o.payUrl : undefined,
       carts: o.carts.length,
-      tracking: o.labels.map(l => ({ id: l.shipmentNumber, url: PAKET_TRACK_URL + encodeURIComponent(l.shipmentNumber) })),
+      tracking: paketTracking(o),
       paket: { productId: o.productId, insurance: o.insurance, country: o.receiver?.country },
     });
 
@@ -47,7 +47,7 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
         label: label && { id: label.id, orderIds: orderIdsOf(label), refunded: Boolean(label.refund) } || undefined,
         note: o.reason || o.error,
         fixable: o.status === 'skipped' && Boolean(o.mail) || undefined,
-        tracking: trackId ? [{ id: trackId, url: LETTER_TRACK_URL + encodeURIComponent(trackId) }] : [],
+        tracking: trackId ? [letterTracking(trackId)] : [],
         ...(o.status === 'paket' && paketById.has(id) ? fromPaket(paketById.get(id)) : {}),
       };
     });
@@ -56,7 +56,7 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
       orders.push({ id: o.id, source: o.source, at: o.at, buyer: o.buyer, summary: o.summary, recipientAddress: o.recipientAddress, items: itemLines(o.itemList), ...fromPaket(o) });
     }
     orders.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-    for (const o of orders) o.tracking = o.tracking.map(t => ({ ...t, ...tracker?.get(t.id) }));
+    if (tracker) for (const o of orders) o.tracking = tracker.withStatus(o.tracking);
 
     // Price only for what's still to pay; catalog is cached
     await Promise.all(orders.filter(o => o.payUrl).map(async o => {

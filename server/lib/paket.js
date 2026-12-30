@@ -23,6 +23,8 @@ const LOOKBACK_MS = 7 * 86_400_000;
 const UNKNOWN_RETRY_MS = 60 * 60_000;
 const TAG_PATH = '/dhl-paid';
 export const TRACK_URL = 'https://www.dhl.de/de/privatkunden/pakete-empfangen/verfolgen.html?piececode=';
+/** A Paket order's parcels as tracking entries. */
+export const paketTracking = o => o.labels.map(l => ({ id: l.shipmentNumber, url: TRACK_URL + encodeURIComponent(l.shipmentNumber) }));
 const SUBJECT_RE = /Online Frankierung\s+([A-Z0-9]{12})\s*$/;
 
 const NAMES = { PAECKXS: 'DHL Päckchen XS', PAECKS: 'DHL Päckchen S', PAECK: 'DHL Päckchen M', PAK02: 'DHL Paket 2 kg', PAK05: 'DHL Paket 5 kg', PAK10: 'DHL Paket 10 kg', PAK20: 'DHL Paket 20 kg', PAK31: 'DHL Paket 31,5 kg' };

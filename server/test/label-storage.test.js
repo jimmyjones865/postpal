@@ -23,5 +23,6 @@ test('cleanup: old indexed + old unindexed files go; new ones and json stay', as
 
   const r = await storage.cleanupOldLabels(60);
   assert.deepEqual(r, { deleted: 3, kept: 1 });
-  assert.deepEqual((await fs.readdir(dir)).sort(), ['cm-orders.json', fresh.filename, 'labels.json', 'new-orphan.pdf'].sort());
+  assert.deepEqual(await storage.getAllLabels(), [fresh]);
+  assert.deepEqual((await fs.readdir(dir)).filter(f => !f.startsWith('postpal.db')).sort(), ['cm-orders.json', fresh.filename, 'new-orphan.pdf'].sort());
 });

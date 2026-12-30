@@ -6,8 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { createOrderLabels, parseOrderIds } from '../lib/order-labels.js';
-import { initSales, flushSales } from '../lib/sales.js';
-import { initEvents, flushEvents } from '../lib/events.js';
+import { flushOutbox, startOutbox } from '../lib/outbox.js';
 import { createLabelsRouter } from '../routes/labels.js';
 import { listShipments } from '../routes/tracked.js';
 
@@ -36,7 +35,7 @@ async function setup(labels, orders) {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   process.env.SALES_URL = `http://127.0.0.1:${server.address().port}`;
-  const timers = [initSales(dir), initEvents(dir)];
+  const timer = startOutbox(dir);
   const storage = {
     getAllLabels: async () => labels,
     getLabel: async id => labels.find(l => l.id === id) ?? null,
@@ -46,8 +45,8 @@ async function setup(labels, orders) {
   const tell = async (id, text, alert) => { (orders[id].notes ??= []).push({ text, alert }); };
   const ol = createOrderLabels({ storage, editOrders: fn => fn({ orders, tell, save: async () => {} }), tables: async () => TABLES });
   // Queued behind whatever was just added
-  const settle = () => Promise.all([flushSales(), flushEvents()]);
-  const close = async () => { timers.forEach(clearInterval); delete process.env.SALES_URL; await new Promise(r => server.close(r)); };
+  const settle = flushOutbox;
+  const close = async () => { clearInterval(timer); delete process.env.SALES_URL; await new Promise(r => server.close(r)); };
   return { ol, storage, postage, events, address, settle, close, dir };
 }
 const last = a => a?.at(-1);

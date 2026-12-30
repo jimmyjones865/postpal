@@ -14,11 +14,12 @@ import { createPaketRouter } from './paket.js';
 import { createIntakeRouter, readCmOrders } from './intake.js';
 import { createTrackedRouter, listShipments } from './tracked.js';
 import { createTracker } from '../lib/tracking.js';
-import { initEvents, pushEvents, trackingOrders } from '../lib/events.js';
+import { pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
 import { croppedPdf, printWithSettings } from '../lib/print-label.js';
 import { loadTables, estimatePostage, feeZones, pingIfTablesChanged } from '../lib/postage.js';
-import { initSales, pushReprice } from '../lib/sales.js';
+import { pushReprice } from '../lib/sales.js';
+import { startOutbox } from '../lib/outbox.js';
 
 /**
  * Creates the main API router with all sub-routes.
@@ -84,9 +85,7 @@ export function createApiRouter() {
   });
   // intake's settings page: Cardmarket's shipping fees in force now
   router.get('/postage/fees', async (req, res) => res.json({ zones: feeZones(await loadTables()) }));
-  // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
-  initEvents(PDF_STORAGE_PATH);
-  initSales(PDF_STORAGE_PATH);
+  startOutbox(PDF_STORAGE_PATH);
   // Fee tables are edited without restart: a change re-prices turbosales' estimates (checked at start + every 10 min)
   if (process.env.SALES_URL) {
     const checkTables = () => pingIfTablesChanged(PDF_STORAGE_PATH, pushReprice)
@@ -95,13 +94,15 @@ export function createApiRouter() {
     checkTables();
     setInterval(checkTables, 10 * 60_000).unref();
   }
+  // Tracking uses the Private Shipping prod key even in Paket sandbox mode (sandbox numbers just 404)
   const tracker = process.env.DHL_PAKET_API_KEY ? createTracker({
     storagePath: PDF_STORAGE_PATH,
     apiKey: process.env.DHL_PAKET_API_KEY,
     listIds: async () => (await listShipments({ storagePath: PDF_STORAGE_PATH, storage, paket })).flatMap(s => s.tracking.map(t => t.id)),
     onDelivered: async (id, s) => {
       const orderKeys = trackingOrders(await storage.getAllLabels()).get(id) ?? [];
-      if (s.statusAt) pushEvents(orderKeys.map(orderKey => ({ orderKey, kind: 'delivered', at: s.statusAt, detail: id })));
+      if (!s.statusAt) logger.warn(`[Tracking] ${id}: delivered without a time, not sent to turbosales`);
+      else pushEvents(orderKeys.map(orderKey => ({ orderKey, kind: 'delivered', at: s.statusAt, detail: id })));
     },
   }) : null;
   router.use('/intake', createIntakeRouter({ storagePath: PDF_STORAGE_PATH, storage, paket, settings, tracker }));
@@ -189,13 +190,11 @@ export function createApiRouter() {
 
   /* ==================== Initialize storage and cleanup ==================== */
 
-  storage.ensureDir().then(() => {
-    storage.cleanupOldLabels(RETENTION_DAYS);
-    // Schedule daily cleanup
-    setInterval(() => storage.cleanupOldLabels(RETENTION_DAYS), 24 * 60 * 60 * 1000);
-    tracker?.start();
-    cmIntake = startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath: PDF_STORAGE_PATH, paket, print });
-  });
+  const cleanup = () => storage.cleanupOldLabels(RETENTION_DAYS).catch(err => logger.error('[Storage] Cleanup failed:', err));
+  cleanup();
+  setInterval(cleanup, 24 * 60 * 60 * 1000);
+  tracker?.start();
+  cmIntake = startCmIntake({ storage, dhlClient, getCredentials, topups, settings, storagePath: PDF_STORAGE_PATH, paket, print });
 
   return router;
 }

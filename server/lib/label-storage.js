@@ -1,244 +1,75 @@
-import fs from 'fs/promises';
-import path from 'path';
+// Label PDFs in the storage dir, their data in table `labels` (db.js).
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { openDb } from './db.js';
 import { logger } from './logger.js';
-import { writeJson } from './json-file.js';
 
-const METADATA_FILENAME = 'labels.json';
+const DAY_MS = 86_400_000;
 
-/**
- * Creates a label storage manager with atomic file operations.
- * 
- * @param {string} storagePath - Directory path for PDF storage
- * @returns {Object} Storage interface
- */
+/** YYYYMMDD_hhmmss, local time */
+const stamp = d => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
+
+/** First two words of the address, for the filename. */
+const namePart = address => (address || '').split('\n')[0].trim().split(/\s+/).slice(0, 2)
+  .map(w => w.toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean).join('-') || 'unknown';
+
 export function createLabelStorage(storagePath) {
-  const metadataFile = path.join(storagePath, METADATA_FILENAME);
-  
-  // Sequential write queue to prevent race conditions
-  let writeQueue = Promise.resolve();
+  const db = openDb(storagePath);
+  const rows = sql => db.prepare(sql);
+  const read = row => row ? JSON.parse(row.data) : null;
+  const fileOf = name => path.join(storagePath, name);
 
-  /**
-   * Ensures the storage directory exists.
-   */
-  async function ensureDir() {
-    await fs.mkdir(storagePath, { recursive: true });
-  }
+  const getLabel = async id => read(rows('SELECT data FROM labels WHERE id = ?').get(id));
+  /** Newest first. */
+  const getAllLabels = async () => rows('SELECT data FROM labels ORDER BY created_at DESC, rowid DESC').all().map(read);
+  const getLabelPdf = label => fs.readFile(fileOf(label.filename));
 
-  /**
-   * Loads metadata, with recovery from temp file if main file is corrupted.
-   */
-  async function loadMetadata() {
-    try {
-      const data = await fs.readFile(metadataFile, 'utf-8');
-      return JSON.parse(data);
-    } catch (err) {
-      if (err.code === 'ENOENT') {
-        return { labels: [] };
-      }
-      
-      // Try to recover from temp file if main file is corrupted
-      try {
-        const tempPath = metadataFile + '.tmp';
-        const tempData = await fs.readFile(tempPath, 'utf-8');
-        logger.warn('[Storage] Recovered metadata from temp file');
-        const metadata = JSON.parse(tempData);
-        // Save recovered data properly
-        await writeJson(metadataFile, metadata);
-        return metadata;
-      } catch (recoveryErr) {
-        logger.error('[Storage] Failed to read metadata:', err);
-        logger.error('[Storage] Recovery also failed:', recoveryErr.message);
-        throw err;
-      }
-    }
-  }
-
-  /**
-   * Runs load → mutate → save as one queued step so concurrent writers can't
-   * overwrite each other's changes. `mutate` may return a value, which is passed through.
-   */
-  function updateMetadata(mutate) {
-    const run = writeQueue.then(async () => {
-      const metadata = await loadMetadata();
-      const result = await mutate(metadata);
-      await writeJson(metadataFile, metadata);
-      return result;
-    });
-    writeQueue = run.catch(() => {});
-    return run;
-  }
-
-  /**
-   * Formats a timestamp as YYYYMMDD_hhmmss.
-   */
-  function formatTimestamp(date) {
-    const pad = n => n.toString().padStart(2, '0');
-    return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_` +
-           `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-  }
-
-  /**
-   * Extracts recipient name from address for filename.
-   * Returns first two words as lowercase with special chars stripped.
-   */
-  function extractRecipientName(address) {
-    const firstLine = (address || '').split('\n')[0] || '';
-    const words = firstLine.trim().split(/\s+/).slice(0, 2);
-    return words
-      .map(w => w.toLowerCase().replace(/[^a-z0-9]/gi, ''))
-      .filter(Boolean)
-      .join('-') || 'unknown';
-  }
-
-  /**
-   * Saves a new label PDF and updates metadata atomically.
-   *
-   * @param {Buffer} pdfBuffer - PDF content
-   * @param {Object} info - Label metadata (recipientAddress, productCode, productName, voucherId, trackId)
-   * @returns {Object} The saved label info including id
-   */
+  /** PDF first: it can fail without leaving a label that has none. → the stored label */
   async function saveLabel(pdfBuffer, info) {
-    await ensureDir();
-
     const now = new Date();
-    const timestamp = formatTimestamp(now);
-    const namePart = extractRecipientName(info.recipientAddress);
-    const idPart = info.trackId || info.voucherId || 'noid';
-
-    const id = `label_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-    const filename = `${timestamp}_${namePart}_${idPart}.pdf`;
-
-    // Write PDF first (can fail without corrupting metadata)
-    await fs.writeFile(path.join(storagePath, filename), pdfBuffer);
-
-    const labelInfo = { id, filename, ...info, createdAt: now.toISOString() };
-    await updateMetadata(metadata => { metadata.labels.unshift(labelInfo); });
-
+    const id = `label_${now.getTime()}_${Math.random().toString(36).slice(2, 11)}`;
+    const filename = `${stamp(now)}_${namePart(info.recipientAddress)}_${info.trackId || info.voucherId || 'noid'}.pdf`;
+    await fs.writeFile(fileOf(filename), pdfBuffer);
+    const label = { id, filename, ...info, createdAt: now.toISOString() };
+    rows('INSERT INTO labels (id, created_at, data) VALUES (?, ?, ?)').run(id, label.createdAt, JSON.stringify(label));
     logger.info(`[Storage] Saved label: ${filename}`);
-    return labelInfo;
+    return label;
   }
 
-  /**
-   * Merges fields into a label's metadata.
-   *
-   * @returns {Object|null} Updated label, or null if not found
-   */
+  /** Merges fields into a label. → the label, null if unknown */
   async function updateLabel(id, fields) {
-    return updateMetadata(metadata => {
-      const label = metadata.labels.find(l => l.id === id);
-      if (!label) return null;
-      Object.assign(label, fields);
-      return label;
-    });
+    const label = read(rows('SELECT data FROM labels WHERE id = ?').get(id));
+    if (!label) return null;
+    Object.assign(label, fields);
+    rows('UPDATE labels SET created_at = ?, data = ? WHERE id = ?').run(label.createdAt, JSON.stringify(label), id);
+    return label;
   }
 
-  /**
-   * Deletes a label by id.
-   * Updates metadata first (source of truth), then attempts to delete the file.
-   * 
-   * @param {string} id - Label id
-   * @returns {boolean} True if label was found and deleted
-   */
+  const unlink = name => fs.unlink(fileOf(name)).then(
+    () => logger.info(`[Storage] Deleted: ${name}`),
+    err => logger.warn(`[Storage] Could not delete ${name}:`, err.message));
+
+  /** → false if unknown */
   async function deleteLabel(id) {
-    // Update metadata first (source of truth), then the file (non-critical if it fails)
-    const filename = await updateMetadata(metadata => {
-      const idx = metadata.labels.findIndex(l => l.id === id);
-      if (idx === -1) return null;
-      return metadata.labels.splice(idx, 1)[0].filename;
-    });
-    if (!filename) return false;
-
-    try {
-      await fs.unlink(path.join(storagePath, filename));
-      logger.info(`[Storage] Deleted label file: ${filename}`);
-    } catch (err) {
-      logger.warn(`[Storage] Could not delete file ${filename}:`, err.message);
-    }
-
-    return true;
+    const label = read(rows('DELETE FROM labels WHERE id = ? RETURNING data').get(id));
+    if (label) await unlink(label.filename);
+    return Boolean(label);
   }
 
-  /**
-   * Gets a single label by id.
-   * 
-   * @param {string} id - Label id
-   * @returns {Object|null} Label info or null if not found
-   */
-  async function getLabel(id) {
-    const metadata = await loadMetadata();
-    return metadata.labels.find(l => l.id === id) || null;
-  }
-
-  /**
-   * Gets all stored labels.
-   * 
-   * @returns {Array} Array of label info objects
-   */
-  async function getAllLabels() {
-    const metadata = await loadMetadata();
-    return metadata.labels;
-  }
-
-  /**
-   * Reads the PDF buffer for a label returned by getLabel().
-   *
-   * @param {Object} label - Label info
-   * @returns {Promise<Buffer>} PDF buffer
-   */
-  function getLabelPdf(label) {
-    return fs.readFile(path.join(storagePath, label.filename));
-  }
-
-  /**
-   * Cleans up labels older than the retention period.
-   * Updates metadata first, then deletes files.
-   * 
-   * @param {number} retentionDays - Number of days to retain labels
-   * @returns {Object} Cleanup stats { deleted, kept }
-   */
+  /** Labels past the retention, and label files without a label (its save failed) by file age. */
   async function cleanupOldLabels(retentionDays) {
-    logger.info(`[Cleanup] Running for labels older than ${retentionDays} days...`);
-    
-    const maxAge = retentionDays * 24 * 60 * 60 * 1000;
-    const now = Date.now();
-
-    // Update metadata first
-    const { toDelete, kept, known } = await updateMetadata(metadata => {
-      const toDelete = metadata.labels.filter(l => now - new Date(l.createdAt).getTime() > maxAge);
-      metadata.labels = metadata.labels.filter(l => !toDelete.includes(l));
-      return { toDelete, kept: metadata.labels.length, known: new Set(metadata.labels.map(l => l.filename)) };
-    });
-
-    // Unindexed label files (old PNG format, PDF written but metadata save failed) go by file age
+    const cutoff = Date.now() - retentionDays * DAY_MS;
+    const old = rows('DELETE FROM labels WHERE created_at < ? RETURNING data').all(new Date(cutoff).toISOString()).map(r => read(r).filename);
+    const known = new Set((await getAllLabels()).map(l => l.filename));
     const orphans = [];
     for (const name of await fs.readdir(storagePath)) {
-      if (!/\.(pdf|png)$/.test(name) || known.has(name) || toDelete.some(l => l.filename === name)) continue;
-      const { mtimeMs } = await fs.stat(path.join(storagePath, name));
-      if (now - mtimeMs > maxAge) orphans.push(name);
+      if (!/\.(pdf|png)$/.test(name) || known.has(name) || old.includes(name)) continue;
+      if ((await fs.stat(fileOf(name))).mtimeMs < cutoff) orphans.push(name);
     }
-
-    // Then delete files
-    for (const filename of [...toDelete.map(l => l.filename), ...orphans]) {
-      try {
-        await fs.unlink(path.join(storagePath, filename));
-        logger.info(`[Cleanup] Deleted: ${filename}`);
-      } catch (err) {
-        logger.warn(`[Cleanup] Could not delete ${filename}:`, err.message);
-      }
-    }
-
-    logger.info(`[Cleanup] Complete. Deleted ${toDelete.length} + ${orphans.length} unindexed, kept ${kept}.`);
-    return { deleted: toDelete.length + orphans.length, kept };
+    for (const name of [...old, ...orphans]) await unlink(name);
+    logger.info(`[Storage] Cleanup: ${old.length} labels + ${orphans.length} files without one older than ${retentionDays} days, kept ${known.size}`);
+    return { deleted: old.length + orphans.length, kept: known.size };
   }
 
-  return {
-    ensureDir,
-    saveLabel,
-    updateLabel,
-    deleteLabel,
-    getLabel,
-    getAllLabels,
-    getLabelPdf,
-    cleanupOldLabels
-  };
+  return { saveLabel, updateLabel, deleteLabel, getLabel, getAllLabels, getLabelPdf, cleanupOldLabels };
 }
