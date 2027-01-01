@@ -4,6 +4,7 @@ import path from 'path';
 import { letterTracking, letterTrackId } from '../lib/tracking.js';
 import { orderIdsOf } from '../lib/events.js';
 import { paketTracking } from '../lib/paket.js';
+import { unchanged } from './tracked.js';
 
 // Discord item block ("\n```\n…\n```") → plain lines
 const itemLines = block => (block || '').split('\n').filter(l => l && l !== '```');
@@ -22,8 +23,10 @@ export const readCmOrders = async storagePath => (await readCmState(storagePath)
 /** CM intake (cm-orders.json) + Paket orders for the UI, newest first. */
 export function createIntakeRouter({ storagePath, storage, paket, settings, tracker }) {
   const router = express.Router();
+  const same = unchanged(storagePath);
 
   router.get('/', async (req, res) => {
+    if (await same(req, res)) return;
     const [state, paketOrders, labels] = await Promise.all([readCmState(storagePath), paket.listOrders(), storage.getAllLabels()]);
     const cm = state.orders || {};
     const labelById = new Map(labels.map(l => [l.id, l]));
@@ -62,6 +65,8 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
     await Promise.all(orders.filter(o => o.payUrl).map(async o => {
       o.price = await paket.quote(o.paket.productId, o.paket.insurance, o.paket.country);
     }));
+    // DHL's catalog was down: the next look has to ask again
+    if (orders.some(o => o.payUrl && o.price == null)) res.removeHeader('ETag');
     res.json({ dryRun: settings.get().intake.dryRun, orders });
   });
 

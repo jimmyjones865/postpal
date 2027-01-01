@@ -75,6 +75,15 @@ export function createLabelsRouter({ storage, dhlClient, getCredentials, setting
     }
   });
 
+  /** How many, for the tab's title. */
+  router.get('/count', (req, res) => res.json({ count: storage.countLabels() }));
+
+  router.get('/:id', async (req, res) => {
+    const label = await storage.getLabel(req.params.id);
+    if (!label) return res.status(404).json({ error: 'Label not found' });
+    res.json(label);
+  });
+
   /**
    * GET /labels/:id/pdf - Label PDF as DHL made it; ?cropped=1 → cropped to the settings' margins
    */

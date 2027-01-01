@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, CreditCard, ExternalLink, Mail, Package, RefreshCw, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, ButtonLink } from '@/components/ui/button';
-import { TrackedShipment, getTracked, markTrackedDone } from '@/services/labelService';
+import { TrackedShipment, markTrackedDone } from '@/services/labelService';
 import { copyToClipboard } from '@/lib/clipboard';
 import { t } from '@/lib/i18n';
 import { cn, errorText } from '@/lib/utils';
@@ -15,7 +15,7 @@ const ROW = 'grid grid-cols-[1rem_minmax(0,1fr)_auto] sm:grid-cols-[1rem_6.5rem_
 
 /** Tracked shipments until marked done: CM tracked letters + Paket orders. */
 export function TrackedView() {
-  const { data, setData, error, loading, load } = useLiveData(getTracked);
+  const { data, setData, error, loading, load } = useLiveData<{ shipments: TrackedShipment[] }>('/tracked');
   const shipments = data?.shipments;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [kind, setKind] = useState<TrackedShipment['kind'] | null>(null);

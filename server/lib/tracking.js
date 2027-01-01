@@ -83,6 +83,8 @@ export function createTracker({
       run();
       return setInterval(run, intervalMs);
     },
+    /** Numbers that turned delivered after `at` (ISO), oldest first; a delivered one is not checked again. → [{ id, at }] */
+    deliveredSince: at => db.prepare("SELECT id, checked_at AS at FROM tracking WHERE status_code = 'delivered' AND checked_at > ? ORDER BY checked_at").all(at),
     /** tracking entries ({ id, … }) with DHL's statusCode, status, statusAt where seen */
     withStatus: entries => entries.map(t => ({
       ...t, ...db.prepare('SELECT status_code AS statusCode, status, status_at AS statusAt FROM tracking WHERE id = ? AND status_code IS NOT NULL').get(t.id),

@@ -6,11 +6,11 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 
 ## Server (`server/`)
 - `index.js` — Express app: JSON body, `/api` router, `/products.json` (today's products via `tablesOn`), static frontend, SPA fallback, graceful shutdown.
-- `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, `GET/PATCH /settings`; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status } }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders), `POST /ship/:orderId/address` (`cmIntake.fixAddress`).
-- `routes/labels.js` — list, `GET /:id/pdf` (`?cropped=1` → settings' margins), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), `POST /:id/orders { orderIds }` (stored letter → its CM orders), purchase (`receiver`, `productCode`, `recipientAddress`; sender, today's price and name added here → `lib/purchase.js`; optional `orderIds`, `replaceLabelId` = refunded once the new label is stored), recover by shopOrderId.
+- `routes/api.js` — builds shared services, mounts sub-routers; health, credentials status, `GET/PATCH /settings`; daily retention cleanup. `POST /ship` (CM order from intake → `cmIntake.ship`), `GET /ship` (`{ orders: { id: status }, notes }` from `cm-orders.json`: intake archives ship mails of `bought` / `paket` orders; `?delivered=<at>` adds `delivered: { at, orders }`: orders with a number delivered since, `deliveredOrders` in `routes/tracked.js`), `POST /ship/:orderId/address` (`cmIntake.fixAddress`).
+- `routes/labels.js` — list, `GET /count` (tab title), `GET /:id`, `GET /:id/pdf` (`?cropped=1` → settings' margins), `POST /:id/print` (CUPS, saved settings), delete, refund (DHL retoure by voucherId), `POST /:id/refund/check` (retoure state → `refund.state` open/refunded/rejected), `POST /:id/orders { orderIds }` (stored letter → its CM orders), purchase (`receiver`, `productCode`, `recipientAddress`; sender, today's price and name added here → `lib/purchase.js`; optional `orderIds`, `replaceLabelId` = refunded once the new label is stored), recover by shopOrderId.
 - `routes/wallet.js` — `POST /wallet/balance` (forces token refresh), `POST /wallet/charge` (Portokasse top-up via `lib/topups.js`).
 - `routes/paket.js` — `/api/paket`: products by country (`ALL` = DE+EU union for the hide list), orders (POST manual), cart-id fallback, `GET /pay/:id`, `GET /pay-all` (303 to DHL or small Nord HTML page).
-- `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first. Tracking entries carry DHL status (below).
+- `routes/intake.js` — `GET /api/intake`: merge of CM + Paket orders, newest first. Tracking entries carry DHL status (below). Unchanged since the page's copy → 304, nothing read (`unchanged` in `routes/tracked.js`: times of the JSON files + the DB's change counter; also for `GET /api/tracked`).
 - `routes/tracked.js` — `listShipments` (CM tracked letters + all Paket orders; also the tracker's input). `GET /api/tracked`: those not marked done, with country flag + DHL status; `POST /:key/done` (`cm:<id>` / `paket:<id>`); `GET /order/:orderKey` (`cm:<id>`) → `{ tracking }` of that order, done or not; `POST /order/:orderKey/done` = all its shipments done (both 404 none; lairwatch `cm-watch.user.js` sale page, done on submit to CM). Entries carry `orderKey` (Paket: only with a CM order id). Table `done` (key → at), marks pruned with their source order.
 - `lib/tracking.js` — DHL Shipment Tracking – Unified poller (`onDelivered(id, status)` once per number turning delivered) (spec `track_5.yaml`, v1.5.8): every 6 h, each not-delivered tracking number from `listShipments`, ≥ 1.1 s apart; ≤ 240 calls per Berlin day (quota 250), split over the runs, oldest check first. Tables `tracking`, `tracking_calls` (counter survives restarts). `withStatus(entries)` adds `{ statusCode, status, statusAt }` to `tracking[]` entries.
 - `lib/settings.js` — UI-editable settings in `PDF_STORAGE_PATH/settings.json`; effective = override ?? env ?? default.
@@ -18,8 +18,8 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `lib/purchase.js` — `buyLabel` (reserve shopOrderId → checkout → download → store) and `recoverLabel`; `letterSender` / `missingSender` = sender from the settings. Shared by UI route and CM orders.
 - `lib/order-labels.js` — which letter is on which CM order: `check` (before buying), `link` (label → orders: order state, `shipped` event, changed address, 🔁 note), `refundChanged`; `sync` = the order's postage at turbosales, recomputed from its labels.
 - `lib/dhl-api.js` — Internetmarke client: auth token cache, cart, checkout, retrieve, wallet charge, refund + refund state; 30 s timeout.
-- `lib/dhl-private-api.js` — DHL Parcel DE Private Shipping client: catalog + `catalogPrice`, `createCart`, `getCart`, `getLabel`.
-- `lib/paket.js` — DHL Paket orders (`paket-orders.json`): pay links, pay-all, paid-mail polling → label → print, daily unpaid reminder.
+- `lib/dhl-private-api.js` — DHL Parcel DE Private Shipping client: catalog (kept 6 h, one download for everyone asking meanwhile) + `catalogPrice`, `createCart`, `getCart`, `getLabel`.
+- `lib/paket.js` — DHL Paket orders (`paket-orders.json`): pay links, pay-all, paid-mail polling → label → print, daily unpaid reminder. `mailExpected()`: a cart opened and not paid (of a paid order: 7 days), a cart in error, or a done one whose mail isn't archived yet; only then `lib/dhl-mail.js` opens the mailbox, the reminder runs either way.
 - `lib/cm-intake.js` — CM orders from intake (`ship`, `fixAddress`), pass loop every `MAIL_POLL_SECONDS`: settings, recover, waiting orders, DHL paid mails. Returns `{ ship, fixAddress, editOrders, pollNow }`.
 - `lib/cm-orders.js` — order states in `cm-orders.json`: `record`, `tell` (`notes` on the order, newest 10, `{ at, text, alert }`; not posted), `boughtToday` (cap).
 - `lib/cm-buy.js` — one CM order: decide → auto top-up → buy → print → note; Paket → pay link; `recoverPending`.
@@ -53,8 +53,8 @@ Two independent Node packages: `/` = Vite/React/TS frontend, `/server` = Express
 - `hooks/useConfig.ts` — settings via `/api/settings`, debounced PATCH.
 - `hooks/useLabelPurchase.ts` — purchase flow: validation, country check, buy, print/download. Sends receiver + product code.
 - `hooks/usePaket.ts` — Paket cards for the parsed country, order → DHL checkout tab.
-- `hooks/useLabelHistory.ts` — label list state.
-- `hooks/useProducts.ts`; `hooks/useLiveData.ts` — load + 30 s refresh for Intake and Tracked.
+- `hooks/useLabelHistory.ts` — label list, loaded when its tab opens (before: the count); after an upgrade only the replaced label is read again.
+- `hooks/useProducts.ts`; `hooks/useLiveData.ts` — load + 30 s question for Intake and Tracked, nothing redrawn while the ETag stays.
 - `components/AddressInput.tsx` — raw address textarea, print/download toggle, Ctrl+Enter.
 - `components/ParsedAddressEditor.tsx` — parsed fields; an edit rewrites the raw text.
 - `components/LabelResult.tsx` — last purchase: recipient preview, reprint/download, copy ID.

@@ -44,6 +44,7 @@ export function catalogPrice(catalog, productId, country, { insurance } = {}) {
 export function createPakClient({ apiKey, sandbox = false, fetchFn = fetch } = {}) {
   const base = sandbox ? HOSTS.sandbox : HOSTS.prod;
   let catalogCache = { data: null, at: 0 };
+  let catalogRun = null;
 
   async function call(path, { method = 'GET', body, accept = 'application/json' } = {}) {
     if (!apiKey) throw new Error('DHL Paket API key missing');
@@ -68,9 +69,11 @@ export function createPakClient({ apiKey, sandbox = false, fetchFn = fetch } = {
 
   async function getCatalog({ force = false } = {}) {
     if (!force && catalogCache.data && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.data;
-    const data = await call('/catalog/current/products');
-    catalogCache = { data, at: Date.now() };
-    return data;
+    catalogRun ??= call('/catalog/current/products').then(data => {
+      catalogCache = { data, at: Date.now() };
+      return data;
+    }).finally(() => { catalogRun = null; });
+    return catalogRun;
   }
 
   // sender/receiver are DHL-shaped Address objects (name2, street, streetNumber, plz, city, country ISO3).

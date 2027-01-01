@@ -39,8 +39,10 @@ const Index = () => {
   } = useConfig();
   const { products: loadedProducts, error: productsError } = useProducts();
   const products = useMemo(() => loadedProducts ?? [], [loadedProducts]);
+  const [tab, setTab] = useState('create');
   const {
     labels,
+    count: labelCount,
     isLoading: labelsLoading,
     error: labelsError,
     refresh: refreshLabels,
@@ -48,8 +50,9 @@ const Index = () => {
     refund: refundLabel,
     checkRefund,
     link: linkLabel,
+    reload: reloadLabel,
     addLabel
-  } = useLabelHistory();
+  } = useLabelHistory(tab === 'history');
   const trackedCodes = useMemo(() => new Set(products.filter(p => p.tracked).map(p => p.code)), [products]);
   // Text and fields always change together: the receiver bought for is the one shown
   const [{ text: recipientAddress, parsed: parsedRecipient }, setRecipient] = useState({ text: '', parsed: parseAddress('') });
@@ -59,7 +62,6 @@ const Index = () => {
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [printMode, setPrintMode] = useState<PrintMode>('print');
 
-  const [tab, setTab] = useState('create');
   const [orderIds, setOrderIds] = useState('');
   const [upgrade, setUpgrade] = useState<Upgrade | null>(null);
 
@@ -78,7 +80,7 @@ const Index = () => {
     addLabel(label);
     endUpgrade();
     // The replaced label changed too
-    if (upgrade) refreshLabels();
+    if (upgrade) reloadLabel(upgrade.labelId).catch(err => console.error('Failed to load the replaced label:', err));
   };
 
   const { purchasedLabelId, voucherId, trackId, isPrinting, purchase } = useLabelPurchase(
@@ -149,7 +151,7 @@ const Index = () => {
             {TABS.map(([value, Icon]) => (
               <TabsTrigger key={value} className="flex-auto flex-col gap-1 px-0.5 text-[10px] sm:flex-row sm:gap-2 sm:px-1 sm:text-sm" value={value}>
                 <Icon className="w-4 h-4" />
-                {t(`nav.${value}`)}{value === 'history' && ` (${labels.length})`}
+                {t(`nav.${value}`)}{value === 'history' && (labelCount == null ? '' : ` (${labelCount})`)}
               </TabsTrigger>
             ))}
           </TabsList>

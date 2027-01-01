@@ -22,6 +22,7 @@ export function createLabelStorage(storagePath) {
   const getLabel = async id => read(rows('SELECT data FROM labels WHERE id = ?').get(id));
   /** Newest first. */
   const getAllLabels = async () => rows('SELECT data FROM labels ORDER BY created_at DESC, rowid DESC').all().map(read);
+  const countLabels = () => rows('SELECT count(*) AS n FROM labels').get().n;
   const getLabelPdf = label => fs.readFile(fileOf(label.filename));
 
   /** PDF first: it can fail without leaving a label that has none. → the stored label */
@@ -71,5 +72,5 @@ export function createLabelStorage(storagePath) {
     return { deleted: old.length + orphans.length, kept: known.size };
   }
 
-  return { saveLabel, updateLabel, deleteLabel, getLabel, getAllLabels, getLabelPdf, cleanupOldLabels };
+  return { saveLabel, updateLabel, deleteLabel, getLabel, getAllLabels, countLabels, getLabelPdf, cleanupOldLabels };
 }

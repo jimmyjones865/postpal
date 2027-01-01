@@ -16,19 +16,21 @@ export function dkimPasses(authResults, domainRe) {
   return new RegExp(`\\bdkim=pass\\b[^;]*\\bheader\\.d=(?:[\\w-]+\\.)*${domainRe}(?=[\\s;]|$)`, 'i').test(authResults);
 }
 
-/** Marks handled mails \Seen and moves them to the archive folder. Needs a writable lock on `folder`. Never throws. */
+/** Marks handled mails \Seen and moves them to the archive folder. Needs a writable lock on `folder`. Never throws. → false = failed */
 export async function archiveMails(client, folder, uids, archiveFolder) {
-  if (!archiveFolder || folder === archiveFolder || !uids.length) return;
+  if (!archiveFolder || folder === archiveFolder || !uids.length) return true;
   try {
     await client.messageFlagsAdd(uids, ['\\Seen'], { uid: true });
     await client.messageMove(uids, archiveFolder, { uid: true });
     logger.info(`[Mail] Archived ${uids.length} mail(s) from ${folder}`);
+    return true;
   } catch (err) {
     logger.warn(`[Mail] Archiving ${uids.length} mail(s) from ${folder} failed:`, err.message);
+    return false;
   }
 }
 
-/** → poll() for the paid-cart mails, null without MAIL_*. */
+/** → poll() for the paid-cart mails, null without MAIL_*. The mailbox is opened only while one can come (paket.mailExpected). */
 export function createDhlMailPoll(paket, createImap = opts => new ImapFlow(opts)) {
   const { MAIL_SERVER: host, MAIL_USERNAME: user, MAIL_PASSWORD: pass } = process.env;
   if (!host || !user || !pass) return null;
@@ -39,6 +41,7 @@ export function createDhlMailPoll(paket, createImap = opts => new ImapFlow(opts)
   let failing = false;
 
   return async function poll() {
+    if (!await paket.mailExpected()) return paket.remindUnpaid();
     const client = createImap({
       host,
       port,
@@ -51,6 +54,7 @@ export function createDhlMailPoll(paket, createImap = opts => new ImapFlow(opts)
       await client.connect();
       await paket.pollMails(client, folders, archiveFolder);
       await client.logout();
+      await paket.remindUnpaid();
       if (failing) await notify('✅ DHL mail polling recovered.');
       failing = false;
     } catch (err) {

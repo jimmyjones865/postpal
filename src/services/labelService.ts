@@ -1,5 +1,5 @@
 
-const API_BASE = '/api';
+export const API_BASE = '/api';
 
 export async function json<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
@@ -126,6 +126,10 @@ export async function getLabels(): Promise<StoredLabel[]> {
   return json(await fetch(`${API_BASE}/labels`));
 }
 
+export const getLabel = async (id: string): Promise<StoredLabel> => json(await fetch(`${API_BASE}/labels/${id}`));
+
+export const getLabelCount = async (): Promise<number> => (await json<{ count: number }>(await fetch(`${API_BASE}/labels/count`))).count;
+
 export async function deleteLabel(id: string): Promise<void> {
   await json(await fetch(`${API_BASE}/labels/${id}`, { method: 'DELETE' }));
 }
@@ -229,9 +233,7 @@ export async function fixAddress(orderId: string, addressLines: string[]): Promi
   return json(await post(`/ship/${encodeURIComponent(orderId)}/address`, { addressLines }));
 }
 
-export async function getIntake(): Promise<{ dryRun: boolean; orders: IntakeOrder[] }> {
-  return json(await fetch(`${API_BASE}/intake`));
-}
+export interface Intake { dryRun: boolean; orders: IntakeOrder[] }
 
 export interface TrackedShipment {
   key: string;
@@ -244,10 +246,6 @@ export interface TrackedShipment {
   status: string;
   payUrl?: string;
   tracking: TrackingRef[];
-}
-
-export async function getTracked(): Promise<{ shipments: TrackedShipment[] }> {
-  return json(await fetch(`${API_BASE}/tracked`));
 }
 
 export async function markTrackedDone(key: string): Promise<void> {

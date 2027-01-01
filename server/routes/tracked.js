@@ -1,10 +1,13 @@
 import express from 'express';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { letterTracking, letterTrackId } from '../lib/tracking.js';
 import { paketTracking } from '../lib/paket.js';
 import { readCmOrders } from './intake.js';
 import { parseAddress } from '../lib/european-address-parser.js';
 import { getCountryCode, countryFlag } from '../lib/country-codes.js';
 import { openDb } from '../lib/db.js';
+import { berlinDay } from '../lib/config.js';
 
 const firstLine = text => (text || '').split('\n').find(l => l.trim())?.trim();
 const flagOf = recipientAddress => countryFlag(getCountryCode(parseAddress(recipientAddress || '').country));
@@ -35,14 +38,42 @@ export async function listShipments({ storagePath, storage, paket }) {
   return list;
 }
 
+/** Orders with a number delivered since `at`, all their numbers with DHL's status; labels are read only when there is one. → { at, orders: [{ id, source, tracking }] } */
+export async function deliveredOrders(deps, at) {
+  const news = deps.tracker.deliveredSince(at);
+  if (!news.length) return { at, orders: [] };
+  const ids = new Set(news.map(n => n.id));
+  const byOrder = Map.groupBy((await listShipments(deps)).filter(s => s.orderKey), s => s.orderKey);
+  const orders = [...byOrder].filter(([, list]) => list.some(s => s.tracking.some(t => ids.has(t.id))))
+    .map(([key, list]) => ({ id: key.slice(3), source: 'cm', tracking: deps.tracker.withStatus(list.flatMap(s => s.tracking)) }));
+  return { at: news.at(-1).at, orders };
+}
+
+/** Lists built from cm-orders.json, paket-orders.json, settings and postpal.db: unchanged since the client's copy → 304, nothing read or built. */
+export function unchanged(storagePath) {
+  const db = openDb(storagePath);
+  const boot = Date.now();
+  const mtime = name => fs.stat(path.join(storagePath, name)).then(s => s.mtimeMs, () => 0);
+  return async (req, res) => {
+    const files = await Promise.all(['cm-orders.json', 'paket-orders.json', 'settings.json'].map(mtime));
+    const tag = `"${[boot, berlinDay(), ...files, db.prepare('SELECT total_changes() AS n').get().n].join('.')}"`;
+    res.set('ETag', tag);
+    if (req.get('If-None-Match') !== tag) return false;
+    res.status(304).end();
+    return true;
+  };
+}
+
 /** Tracked shipments (CM tracked letters + all Paket orders) until marked done: table `done` (db.js), key → at. */
 export function createTrackedRouter({ storagePath, storage, paket, tracker }) {
   const router = express.Router();
   const db = openDb(storagePath);
   const shipments = () => listShipments({ storagePath, storage, paket });
+  const same = unchanged(storagePath);
   const withStatus = entries => tracker ? tracker.withStatus(entries) : entries;
 
   router.get('/', async (req, res) => {
+    if (await same(req, res)) return;
     const list = await shipments();
     const done = new Map(db.prepare('SELECT key, at FROM done').all().map(r => [r.key, r.at]));
     const open = list

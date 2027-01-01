@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { IntakeOrder, Upgrade, fixAddress, getIntake, submitPaketCart } from '@/services/labelService';
+import { Intake, IntakeOrder, Upgrade, fixAddress, submitPaketCart } from '@/services/labelService';
 import { t } from '@/lib/i18n';
 import { cn, errorText } from '@/lib/utils';
 import { when } from '@/lib/when';
@@ -68,7 +68,7 @@ function FixAddress({ order, onDone }: { order: IntakeOrder; onDone: () => void 
 
 /** CM intake + Paket orders. */
 export function IntakeView({ onUpgrade }: { onUpgrade: (u: Upgrade) => void }) {
-  const { data, error, loading, load } = useLiveData(getIntake);
+  const { data, error, loading, load } = useLiveData<Intake>('/intake');
   const [cartId, setCartId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 

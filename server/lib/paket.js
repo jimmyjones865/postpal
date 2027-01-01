@@ -391,6 +391,15 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
     });
   }
 
+  /** A paid-cart mail can come or is still to be archived: a cart opened and not paid, one whose label failed, one done without its mail. */
+  async function mailExpected(now = Date.now()) {
+    await load();
+    const recent = at => now - Date.parse(at) < LOOKBACK_MS;
+    return Object.values(state.orders).some(o => o.carts.length
+      && (o.status === 'awaiting-pay' || (o.carts.length > new Set(o.labels.map(l => l.cartId)).size && recent(o.carts.at(-1).at))))
+      || Object.values(state.carts).some(c => c.status === 'error' || (c.status === 'done' && !c.mailed && recent(c.at)));
+  }
+
   /** Called from the CM intake poll with its open IMAP client. Mails of done carts are archived (newly paid ones on the next poll). */
   async function pollMails(client, folders, archiveFolder) {
     await load();
@@ -407,7 +416,7 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
             const cartId = msg.envelope?.subject?.match(SUBJECT_RE)?.[1];
             if (!cartId || msg.internalDate < since) continue;
             const known = state.carts[cartId];
-            if (known?.status === 'done') done.push(msg.uid);
+            if (known?.status === 'done') done.push({ uid: msg.uid, known });
             if (known && known.status !== 'error') continue;
             const problem = dhlSenderProblem(msg.envelope.from?.[0]?.address, topHeader(msg.headers, 'authentication-results'));
             if (problem) {
@@ -417,7 +426,10 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
             found.push(cartId);
           }
         }
-        await archiveMails(client, folder, done, archiveFolder);
+        if (await archiveMails(client, folder, done.map(d => d.uid), archiveFolder) && done.some(d => !d.known.mailed)) {
+          for (const { known } of done) known.mailed = true;
+          await save();
+        }
       } finally {
         lock.release();
       }
@@ -426,7 +438,6 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
       logger.info(`[Paket] Confirmation mail for cart ${cartId}`);
       await handlePaidCart(cartId);
     }
-    await remindUnpaid();
   }
 
   /** CM order id → its Paket notes (label fetched after payment). */
@@ -435,5 +446,5 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
     return Object.fromEntries(Object.values(state.orders).filter(o => o.cmOrderId && o.notes?.length).map(o => [o.cmOrderId, o.notes]));
   }
 
-  return { addOrder, getOrder, listOrders, cmNotes, startPayment, payAll, payAllLink, handlePaidCart, pollMails, payLink, quote, products, allProducts, remindUnpaid };
+  return { addOrder, getOrder, listOrders, cmNotes, startPayment, payAll, payAllLink, handlePaidCart, mailExpected, pollMails, payLink, quote, products, allProducts, remindUnpaid };
 }

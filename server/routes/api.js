@@ -12,7 +12,7 @@ import { createPakClient, pakConfigFromEnv } from '../lib/dhl-private-api.js';
 import { createPaketService } from '../lib/paket.js';
 import { createPaketRouter } from './paket.js';
 import { createIntakeRouter, readCmOrders } from './intake.js';
-import { createTrackedRouter, listShipments } from './tracked.js';
+import { createTrackedRouter, deliveredOrders, listShipments } from './tracked.js';
 import { createTracker } from '../lib/tracking.js';
 import { pushEvents, trackingOrders } from '../lib/events.js';
 import { notify } from '../lib/discord.js';
@@ -114,7 +114,10 @@ export function createApiRouter() {
       // notes: order outcomes for intake's message (cm-intake tell + Paket label after payment), oldest first
       const notes = Object.fromEntries(Object.entries(orders).filter(([, o]) => o.notes?.length).map(([id, o]) => [id, o.notes]));
       for (const [id, n] of Object.entries(await paket?.cmNotes() ?? {})) notes[id] = [...(notes[id] || []), ...n].sort((a, b) => a.at.localeCompare(b.at));
-      res.json({ orders: Object.fromEntries(Object.entries(orders).map(([id, o]) => [id, o.status])), notes });
+      // delivered=<at of the last answer, empty at first>: orders delivered since, for intake's nag
+      const since = req.query.delivered;
+      const delivered = tracker && typeof since === 'string' ? await deliveredOrders({ storagePath: PDF_STORAGE_PATH, storage, paket, tracker }, since) : undefined;
+      res.json({ orders: Object.fromEntries(Object.entries(orders).map(([id, o]) => [id, o.status])), notes, delivered });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
