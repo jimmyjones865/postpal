@@ -73,7 +73,8 @@ export function estimatePostage({ feeCents, date, country }, tables) {
 export function feeZones(tables, now = new Date()) {
   const { paket = {}, ...letters } = feesAt(tables, now);
   const products = productsOn(tables, berlinDay(now));
-  const letterRows = Object.entries(letters).map(([fee, code]) => {
+  // two fees of one product: the last one is in force
+  const letterRows = [...new Map(Object.entries(letters).map(([fee, code]) => [code, fee]))].map(([code, fee]) => {
     const p = products.find(x => x.code === code);
     return { code, name: p?.name ?? null, priceCents: p ? cents(p.cost) : null, feeCents: cents(fee) };
   }).sort((a, b) => a.code - b.code);

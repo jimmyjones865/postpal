@@ -60,6 +60,7 @@ test('next period: CM fee → carrier price as Cardmarket lists it', () => {
     // Carl's own shipping methods, not on CM's list
     [390, 350, 'Standardbrief Einschreiben Einwurf'],
     [640, 605, 'Kompaktbrief Int. Einschreiben', 'FRA'],
+    [650, 605, 'Kompaktbrief Int. Einschreiben', 'FRA'],
     [175, 145, 'Standardbrief Int.', 'FRA'], [799, 699, 'DHL Päckchen XS', 'FRA'], [1149, 1049, 'DHL Päckchen M', 'FRA'],
     [1549, 1449, 'DHL Paket 2 kg', 'FRA'], [1849, 1749, 'DHL Paket 5 kg', 'FRA'], [2349, 2249, 'DHL Paket 10 kg', 'FRA'], [2949, 2849, 'DHL Paket 20 kg', 'FRA'],
     [3249, 3149, 'DHL Paket 5 kg versichert 1.000 €', 'FRA'], [3749, 3649, 'DHL Paket 10 kg versichert 1.000 €', 'FRA'], [4349, 4249, 'DHL Paket 20 kg versichert 1.000 €', 'FRA']
