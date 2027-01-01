@@ -23,7 +23,9 @@ export const readCmOrders = async storagePath => (await readCmState(storagePath)
 /** CM intake (cm-orders.json) + Paket orders for the UI, newest first. */
 export function createIntakeRouter({ storagePath, storage, paket, settings, tracker }) {
   const router = express.Router();
-  const same = unchanged(storagePath);
+  const priceOf = o => paket.quote(o.productId, o.insurance, o.receiver?.country);
+  // what is still to pay shows DHL's price of now
+  const same = unchanged(storagePath, async () => Promise.all((await paket.listOrders()).filter(o => o.status === 'awaiting-pay').map(priceOf)));
 
   router.get('/', async (req, res) => {
     if (await same(req, res)) return;
@@ -65,8 +67,6 @@ export function createIntakeRouter({ storagePath, storage, paket, settings, trac
     await Promise.all(orders.filter(o => o.payUrl).map(async o => {
       o.price = await paket.quote(o.paket.productId, o.paket.insurance, o.paket.country);
     }));
-    // DHL's catalog was down: the next look has to ask again
-    if (orders.some(o => o.payUrl && o.price == null)) res.removeHeader('ETag');
     res.json({ dryRun: settings.get().intake.dryRun, orders });
   });
 

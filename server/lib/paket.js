@@ -409,7 +409,8 @@ export function createPaketService({ storage, settings, pakClient, storagePath, 
       const lock = await client.getMailboxLock(folder, { readOnly: !archiveFolder || folder === archiveFolder });
       const done = [];
       try {
-        const uids = await client.search({ since, from: 'dhl.com', subject: 'Online Frankierung' }, { uid: true }) || [];
+        const uids = await client.search({ since, from: 'dhl.com', subject: 'Online Frankierung' }, { uid: true });
+        if (!uids) throw new Error(`search refused in ${folder}`);
         for (let i = 0; i < uids.length; i += 200) {
           const query = { envelope: true, internalDate: true, headers: ['authentication-results'] };
           for await (const msg of client.fetch(uids.slice(i, i + 200), query, { uid: true })) {

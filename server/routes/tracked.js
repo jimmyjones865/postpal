@@ -49,14 +49,14 @@ export async function deliveredOrders(deps, at) {
   return { at: news.at(-1).at, orders };
 }
 
-/** Lists built from cm-orders.json, paket-orders.json, settings and postpal.db: unchanged since the client's copy → 304, nothing read or built. */
-export function unchanged(storagePath) {
+/** Lists built from cm-orders.json, paket-orders.json, settings and postpal.db (more = what else a list shows): unchanged since the client's copy → 304, nothing read or built. */
+export function unchanged(storagePath, more = async () => []) {
   const db = openDb(storagePath);
   const boot = Date.now();
   const mtime = name => fs.stat(path.join(storagePath, name)).then(s => s.mtimeMs, () => 0);
   return async (req, res) => {
     const files = await Promise.all(['cm-orders.json', 'paket-orders.json', 'settings.json'].map(mtime));
-    const tag = `"${[boot, berlinDay(), ...files, db.prepare('SELECT total_changes() AS n').get().n].join('.')}"`;
+    const tag = `"${[boot, berlinDay(), ...files, db.prepare('SELECT total_changes() AS n').get().n, ...await more()].join('.')}"`;
     res.set('ETag', tag);
     if (req.get('If-None-Match') !== tag) return false;
     res.status(304).end();

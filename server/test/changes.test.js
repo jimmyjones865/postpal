@@ -141,6 +141,16 @@ test('lists: unchanged → 304, a change of order file, label, tracking or mark 
     assert.equal(await look(), 200, 'orders');
     assert.equal(await look(), 304);
   }
+  let price = 10;
+  w.paket.listOrders = async () => [{ id: 'p1', source: 'manual', at: new Date().toISOString(), status: 'awaiting-pay', payUrl: '/pay', productId: 'PAK02', carts: [], labels: [], receiver: { country: 'DEU' } }];
+  w.paket.quote = async () => price;
+  const first = await fetch(`${url}/intake`);
+  const ask = async () => { const r = await fetch(`${url}/intake`, { headers: { 'If-None-Match': first.headers.get('etag') } }); await r.text(); return r.status; };
+  assert.equal((await first.json()).orders.find(o => o.id === 'p1').price, 10);
+  assert.equal(await ask(), 304);
+  price = 12;
+  assert.equal(await ask(), 200, "DHL's price");
+  w.paket.listOrders = async () => [];
   assert.equal((await fetch(`${url}/tracked/cm:11/done`, { method: 'POST' })).status, 200);
   assert.deepEqual(await (await fetch(`${url}/tracked`)).json(), { shipments: [] });
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { archiveMails } from '../lib/dhl-mail.js';
 import { splitStreet, toPakAddress, tagOrderIds, dhlSenderProblem, createPaketService } from '../lib/paket.js';
 
 test('splitStreet', () => {
@@ -300,6 +301,12 @@ test('pollMails: done cart mail marked read + archived, readOnly in archive fold
   };
   await t.svc.pollMails(client, ['INBOX', 'Archive'], 'Archive');
   assert.deepEqual(ops, [['lock', 'INBOX', false], ['flags', [7], ['\\Seen']], ['move', [7], 'Archive'], ['lock', 'Archive', true]]);
+  ops.length = 0;
+  client.messageMove = async () => false;
+  assert.equal(await archiveMails(client, 'INBOX', [7], 'Archive'), false, 'a refused move is no done one');
+  client.search = async () => false;
+  await assert.rejects(t.svc.pollMails(client, ['INBOX'], 'Archive'), /search refused/);
+  client.search = async () => [7];
   ops.length = 0;
   await t.svc.pollMails(client, ['INBOX'], '');
   assert.deepEqual(ops, [['lock', 'INBOX', true]]);

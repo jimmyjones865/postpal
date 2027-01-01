@@ -21,7 +21,8 @@ export async function archiveMails(client, folder, uids, archiveFolder) {
   if (!archiveFolder || folder === archiveFolder || !uids.length) return true;
   try {
     await client.messageFlagsAdd(uids, ['\\Seen'], { uid: true });
-    await client.messageMove(uids, archiveFolder, { uid: true });
+    // refused = false, nothing thrown
+    if (await client.messageMove(uids, archiveFolder, { uid: true }) === false) throw new Error('move refused');
     logger.info(`[Mail] Archived ${uids.length} mail(s) from ${folder}`);
     return true;
   } catch (err) {
